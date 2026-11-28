@@ -22,8 +22,11 @@ class PagesInventoryWorkflow(unittest.TestCase):
     def test_export_is_native_main_only_after_both_unchanged_suites(self):
         export=step(self.ci,'Export Pages CI inventory')
         upload=step(self.ci,'Upload Pages CI inventory')
+        condition=CONDITION
+        if '\n  validate_windows:\n' in self.ci:
+            condition=CONDITION.replace('${{ ', "${{ matrix.role != 'win_contracts' && ", 1)
         for block in (export,upload):
-            self.assertIn('        if: '+CONDITION,block)
+            self.assertIn('        if: '+condition+'\n',block)
         self.assertGreater(self.ci.index('- name: Export Pages CI inventory'),self.ci.index('- name: Run unit tests (2/2)'))
         for required in ('python site/ci_inventory.py export','--reports-dir "$RUNNER_TEMP/kdd-suite-reports"',
                          '--output "$RUNNER_TEMP/kdd-pages-ci-inventory/inventory.json"',
@@ -63,9 +66,22 @@ class PagesInventoryWorkflow(unittest.TestCase):
         for required in ('--ci-inventory-dir "$RUNNER_TEMP/kdd-ci-inventory"',
                          '--ci-run-attempt "$CI_RUN_ATTEMPT"','--ci-trusted-runtime-ref "$KDD_TRUSTED_RUNTIME_REF"',
                          'CI_RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}',
-                         'KDD_TRUSTED_RUNTIME_REF: ${{ vars.KDD_TRUSTED_RUNTIME_REF }}',
                          'CI_RUN_URL: ${{ github.event.workflow_run.html_url }}'):
             self.assertIn(required,build)
+
+    def test_deploy_resolves_runtime_inside_existing_build_step(self):
+        build=step(self.pages,'Build and validate public bundle')
+        for required in ('shell: bash','CI_INVENTORY_DIR: ${{ runner.temp }}/kdd-ci-inventory',
+                         'run: |', """KDD_TRUSTED_RUNTIME_REF="$(python -I - <<'PY'"""):
+            self.assertIn(required,build)
+        for title in ('Ubuntu','Windows'):
+            self.assertLess(self.pages.index('- name: Download '+title+' CI inventory'),
+                            self.pages.index('- name: Build and validate public bundle'))
+        self.assertLess(build.index('KDD_TRUSTED_RUNTIME_REF='),
+                        build.index('python site/build.py'))
+        self.assertNotIn('vars.KDD_TRUSTED_RUNTIME_REF',self.pages)
+        self.assertNotIn('continue-on-error',build)
+        self.assertNotIn('\n        if:',build)
 
     def test_deployment_gate_and_least_permissions_are_preserved(self):
         step(self.pages,'Download Ubuntu CI inventory')
@@ -87,8 +103,11 @@ class PagesInventoryWorkflow(unittest.TestCase):
         command='run: python -I "$KDD_TRUSTED_BUNDLE/trusted_ci.py" suite --repo-root . --start-directory tests --pattern "test_*.py" --workers "$KDD_SUITE_WORKERS" --report-dir "$RUNNER_TEMP/kdd-suite-reports"'
         self.assertEqual(self.ci.count(command),2)
         jobs=self.ci.split('\njobs:\n',1)[1]
+        expected={'validate:', 'board:', 'postinit_windows:'}
+        if '\n  validate_windows:\n' in self.ci:
+            expected|={'validate_windows:', 'require_windows:'}
         self.assertEqual(set(line.strip() for line in jobs.splitlines() if line.startswith('  ') and not line.startswith('   ') and line.endswith(':')),
-                         {'validate:', 'board:', 'postinit_windows:'})
+                         expected)
         preview=step(self.ci,'Build and validate Pages for PR')
         self.assertIn("github.event_name == 'pull_request'",preview)
         self.assertNotIn('--ci-inventory-dir',preview)

@@ -13,7 +13,7 @@ def _parser():
     parser.add_argument('--repo-root', default='.')
     subcommands = parser.add_subparsers(dest='command', required=True)
     commands = {}
-    for name in ('create', 'ready', 'start', 'block', 'resume', 'finish', 'list', 'show', 'history'):
+    for name in ('create', 'ready', 'start', 'block', 'resume', 'finish', 'list', 'show', 'history', 'snapshot'):
         command = subcommands.add_parser(name)
         command.add_argument('--json', action='store_true', help='print structured JSON')
         if name != 'list':
@@ -24,12 +24,19 @@ def _parser():
     commands['create'].add_argument('--depends-on', action='append', default=[])
     commands['ready'].add_argument('--approved-ref', required=True)
     commands['start'].add_argument('--assignee', required=True)
+    commands['finish'].add_argument('--verify-acceptance', action='store_true',
+                                    help='run the acceptance policy named by the approved contract')
+    commands['finish'].add_argument('--expected-head', help='require this exact commit under the task lock')
+    commands['snapshot'].add_argument('--acceptance-context', action='store_true',
+                                     help='include the observed commit and approved acceptance policy status')
     for name in ('block', 'resume'):
         commands[name].add_argument('--reason', required=True)
     return parser
 
 
 def _query(root, args):
+    if args.command == 'snapshot':
+        return journal.snapshot(root, args.task_id, acceptance_context=args.acceptance_context)
     tasks = journal.read_tasks(root)
     if args.command == 'list':
         return [tasks[key] for key in sorted(tasks)]
@@ -42,6 +49,9 @@ def _query(root, args):
 
 
 def _print(result, args):
+    if args.command == 'snapshot':
+        print(json.dumps(result, ensure_ascii=True, separators=(',', ':')))
+        return
     if args.json:
         print(json.dumps(result, ensure_ascii=True, indent=2))
         return
@@ -64,7 +74,7 @@ def main(argv=None):
     args = _parser().parse_args(argv)
     root = Path(args.repo_root).resolve()
     try:
-        if args.command in ('list', 'show', 'history'):
+        if args.command in ('list', 'show', 'history', 'snapshot'):
             result = _query(root, args)
         else:
             options = {key: value for key, value in vars(args).items()
