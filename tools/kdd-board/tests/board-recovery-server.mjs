@@ -2,17 +2,23 @@ import childProcess from 'node:child_process';
 import {syncBuiltinESMExports} from 'node:module';
 import {PassThrough} from 'node:stream';
 import {promisify} from 'node:util';
+import {fileURLToPath} from 'node:url';
 
 const execFile = childProcess.execFile;
 const execute = promisify(execFile);
 const spawn = childProcess.spawn;
+const witness = fileURLToPath(new URL('../../../tests/fixtures/board_recovery_project.py', import.meta.url));
 
 function isFinish(args) {
   return Array.isArray(args) && args.includes('finish') && args.includes('--verify-acceptance');
 }
 
 function observe(child, args) {
-  if (isFinish(args)) process.send?.({kind: 'worker', pid: child.pid});
+  if (isFinish(args) && child.pid) {
+    const identity = childProcess.execFileSync(process.env.KDD_PYTHON, ['-B', witness, '--birth', String(child.pid)],
+      {encoding: 'utf8', timeout: 10_000});
+    process.send?.({kind: 'worker', pid: child.pid, birth: JSON.parse(identity)});
+  }
   return child;
 }
 

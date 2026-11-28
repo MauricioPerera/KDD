@@ -18,7 +18,8 @@ const python = process.env.KDD_PYTHON ?? (process.platform === 'win32' ? 'python
 const coordinatorPython = execFileSync(python, ['-c', 'import sys; print(sys._base_executable)'],
   {encoding: 'utf8', timeout: 10_000}).trim();
 
-type Event = {kind: 'listening'; port: number} | {kind: 'worker'; pid: number} | {kind: 'listener-closed' | 'dispatch-held'};
+type ProcessWitness = {pid: number; birth: string | null};
+type Event = {kind: 'listening'; port: number} | ({kind: 'worker'} & ProcessWitness) | {kind: 'listener-closed' | 'dispatch-held'};
 type Reply = {
   state?: string; run_id?: string; code?: string; error_code?: string; status?: string;
   tested_commit?: string; approved_ref?: string; closed_commit?: string; receipt_sha256?: string;
@@ -35,15 +36,13 @@ async function until<T>(read: () => T | Promise<T>, ready: (value: T) => boolean
   assert.fail(description);
 }
 
-function alive(pid: number) {
-  try {
-    process.kill(pid, 0);
-    if (process.platform !== 'linux') return true;
-    return !/\) Z /.test(fs.readFileSync('/proc/' + pid + '/stat', 'utf8'));
-  } catch (error) {
-    if (['ESRCH', 'ENOENT'].includes((error as NodeJS.ErrnoException).code ?? '')) return false;
-    throw error;
-  }
+function processProbe(action: '--owns' | '--wait' | '--stop', records: ProcessWitness[]): boolean {
+  return JSON.parse(execFileSync(coordinatorPython, ['-B', fixturePath, action, JSON.stringify(records)],
+    {encoding: 'utf8', timeout: 95_000}));
+}
+
+function alive(record: ProcessWitness) {
+  return processProbe('--owns', [record]);
 }
 
 async function stop(child: ChildProcess) {
@@ -59,6 +58,7 @@ async function openBoard(env: NodeJS.ProcessEnv, testedCommit: string, holdDispa
   const child = fork(serverPath, [], {env: {...env, KDD_BOARD_TOKEN: token, KDD_TEST_HOLD_FINISH: holdDispatch ? '1' : '0'},
     execArgv: [], stdio: ['ignore', 'ignore', 'pipe', 'ipc']});
   onChild(child);
+  const witnesses: ProcessWitness[] = [];
   const workers: number[] = [];
   let port = 0;
   let closed = false;
@@ -67,7 +67,10 @@ async function openBoard(env: NodeJS.ProcessEnv, testedCommit: string, holdDispa
   child.stderr?.on('data', chunk => {stderr = (stderr + chunk).slice(-4_000);});
   child.on('message', (message: Event) => {
     if (message.kind === 'listening') port = message.port;
-    if (message.kind === 'worker') workers.push(message.pid);
+    if (message.kind === 'worker') {
+      workers.push(message.pid);
+      witnesses.push({pid: message.pid, birth: message.birth});
+    }
     if (message.kind === 'listener-closed') closed = true;
     if (message.kind === 'dispatch-held') dispatchHeld = true;
   });
@@ -82,7 +85,7 @@ async function openBoard(env: NodeJS.ProcessEnv, testedCommit: string, holdDispa
     return {http: response.status, body: await response.json() as Reply};
   }
   return {
-    child, workers, request, get dispatchHeld() { return dispatchHeld; },
+    child, workers, witnesses, request, get dispatchHeld() { return dispatchHeld; },
     read: () => request(endpoint),
     start: (route = endpoint) => request(route, 'POST', {tested_commit: testedCommit}),
     closeListener: async () => {
@@ -123,14 +126,16 @@ function fixture(t: TestContext) {
   const children: ChildProcess[] = [];
   const boards: Awaited<ReturnType<typeof openBoard>>[] = [];
   fs.mkdirSync(probe);
-  let observedOracles: () => number[] = () => [];
+  let observedOracles: () => ProcessWitness[] = () => [];
   const release = () => fs.writeFileSync(path.join(probe, 'release'), '');
   t.after(async () => {
     release();
-    await until(() => [...boards.flatMap(board => board.workers), ...observedOracles()].some(alive), value => !value,
-      'the fixture coordinators must exit before deleting their worktrees', 90_000).finally(async () => {
+    try {
+      const tracked = [...boards.flatMap(board => board.witnesses), ...observedOracles()];
+      assert.ok(processProbe('--wait', tracked), 'the fixture coordinators must exit before deleting their worktrees');
+    } finally {
       await Promise.all(children.map(stop));
-    });
+    }
     assert.equal(fs.realpathSync(area), area);
     assert.ok(path.basename(area).startsWith('kdd-board-recovery-'));
     fs.rmSync(area, {recursive: true, force: true, maxRetries: 3});
@@ -155,9 +160,10 @@ function fixture(t: TestContext) {
     return service;
   };
   const entries = () => fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split(/\r?\n/)
-    .slice(0, -1).map(line => JSON.parse(line) as {kind: string; head: string; pid: number}) : [];
-  observedOracles = () => entries().map(row => row.pid);
-  const releaseOracle = (pid: number) => fs.writeFileSync(path.join(probe, 'release-' + pid), '');
+    .slice(0, -1).map(line => JSON.parse(line) as ({kind: string; head: string} & ProcessWitness)) : [];
+  observedOracles = () => entries().map(({pid, birth}) => ({pid, birth}));
+  const releaseOracle = ({pid, birth}: ProcessWitness) =>
+    fs.writeFileSync(path.join(probe, 'release-' + pid + '-' + birth), '');
   const runs = () => entries().map(({kind, head}) => ({kind, head}));
   const gitDir = fs.realpathSync(git('rev-parse', '--path-format=absolute', '--git-common-dir'));
   assert.equal(gitDir, path.join(fs.realpathSync(project.root), '.git'));
@@ -179,21 +185,18 @@ async function startBlocked(f: Fixture) {
   assert.equal(started.http, 202);
   assert.equal(started.body.state, 'running');
   assert.match(started.body.run_id ?? '', /^[0-9a-f-]{36}$/);
-  const pid = await until(() => board.workers[0], Boolean, 'the real coordinator must start');
+  const coordinator = await until(() => board.witnesses[0], Boolean, 'the real coordinator must start');
   await until(f.runs, rows => rows.length > 0, 'the original oracle must reach its barrier');
   assert.deepEqual(f.runs(), [{kind: 'primary', head: f.project.tested_commit}]);
-  const oracle = f.entries()[0].pid;
-  assert.ok(alive(pid) && alive(oracle));
-  return {board, pid, oracle, id: started.body.run_id!};
+  const oracle = f.entries()[0];
+  assert.ok(alive(coordinator) && alive(oracle));
+  return {board, coordinator, oracle, id: started.body.run_id!};
 }
 
 async function interrupt(blocked: Awaited<ReturnType<typeof startBlocked>>) {
   // Stop Board first so it cannot turn the interruption into a reported oracle failure.
   await stop(blocked.board.child);
-  for (const pid of [blocked.pid, blocked.oracle]) {
-    if (alive(pid)) process.kill(pid, 'SIGKILL');
-    await until(() => alive(pid), value => !value, 'the original process tree must stop');
-  }
+  assert.ok(processProbe('--stop', [blocked.coordinator, blocked.oracle]), 'the original process tree must stop');
 }
 
 async function checkClosed(f: Fixture, board: Board, id: string, expectedRuns: number) {
@@ -237,7 +240,7 @@ async function replaceListener(original: Awaited<ReturnType<typeof startBlocked>
   } else {
     await stop(original.board.child);
   }
-  assert.ok(alive(original.pid));
+  assert.ok(alive(original.coordinator));
 }
 
 test('a new Board attaches to a live worker without dispatching a second coordinator', async t => {
@@ -262,9 +265,9 @@ test('two fresh Boards recover a killed coordinator once before the first HTTP r
   const original = await startBlocked(f);
   f.releaseOracle(original.oracle);
   const secondPass = await until(f.entries, rows => rows.length === 2, 'the original must enter its second pass');
-  assert.ok(secondPass[0].pid !== secondPass[1].pid);
-  assert.ok(alive(secondPass[1].pid));
-  await interrupt({...original, oracle: secondPass[1].pid});
+  assert.ok(secondPass[0].pid !== secondPass[1].pid || secondPass[0].birth !== secondPass[1].birth);
+  assert.ok(alive(secondPass[1]));
+  await interrupt({...original, oracle: secondPass[1]});
   assert.equal(f.git('rev-parse', 'main'), f.project.tested_commit);
   const boards = await Promise.all([f.board(), f.board()]);
   await until(f.runs, rows => rows.length > 2, 'restart must resume the real oracle without a new HTTP request');
@@ -281,8 +284,7 @@ test('a dead coordinator cannot dispatch a replacement over a surviving oracle',
   const f = fixture(t);
   const original = await startBlocked(f);
   await stop(original.board.child);
-  if (alive(original.pid)) process.kill(original.pid, 'SIGKILL');
-  await until(() => alive(original.pid), value => !value, 'the old coordinator must stop');
+  assert.ok(processProbe('--stop', [original.coordinator]), 'the old coordinator must stop');
   const previousSurvived = alive(original.oracle);
   const marker = fs.readFileSync(f.lock);
   const next = await f.board(true);
@@ -413,7 +415,7 @@ test('starting Board and reading idle state preserve a lock owned by a real exte
   const board = await f.board();
   const reply = await board.read();
   assert.deepEqual([reply.http, reply.body.state], [200, 'idle']);
-  assert.ok(alive(holder.child.pid!));
+  assert.ok((holder.child.exitCode === null && holder.child.signalCode === null));
   assert.deepEqual(fs.readFileSync(f.lock), marker);
   assert.deepEqual(board.workers, []);
   assert.deepEqual(f.runs(), []);
@@ -440,7 +442,7 @@ for (const owner of ['active', 'stopped']) {
     const repeated = await next.start();
     assert.equal(repeated.http, 200);
     assert.deepEqual(repeated.body, blocked.body);
-    assert.equal(alive(holder.child.pid!), owner === 'active');
+    assert.equal((holder.child.exitCode === null && holder.child.signalCode === null), owner === 'active');
     assert.deepEqual(fs.readFileSync(f.lock), marker);
     assert.deepEqual(f.runs(), [{kind: 'primary', head: f.project.tested_commit}]);
     assert.equal(f.git('rev-parse', 'main'), f.project.tested_commit);
@@ -454,7 +456,7 @@ test('a real oracle failure persists after restart and permits an explicit retry
   const original = await startBlocked(f);
   if (process.platform !== 'win32') await stop(original.board.child);
   f.release();
-  await until(() => alive(original.pid), value => !value, 'the real policy must finish with a failure', 90_000);
+  assert.ok(processProbe('--wait', [original.coordinator]), 'the real policy must finish with a failure');
   assert.deepEqual(f.runs().map(row => row.kind), ['primary', 'primary', 'policy']);
   if (process.platform === 'win32') {
     const failed = await until(original.board.read, result => result.body.state !== 'running', 'save the original failure');
@@ -474,4 +476,32 @@ test('a real oracle failure persists after restart and permits an explicit retry
   assert.deepEqual([retry.http, retry.body.state], [202, 'running']);
   assert.notEqual(retry.body.run_id, original.id);
   await checkClosed(f, next, retry.body.run_id!, 15);
+});
+
+test('the fixture refuses a stale process identity and can stop the process it actually owns', async t => {
+  const child = spawn(coordinatorPython, ['-c', 'import time; time.sleep(60)'], {stdio: 'ignore'});
+  t.after(() => stop(child));
+  await once(child, 'spawn');
+  const pid = child.pid!;
+  const birth = JSON.parse(execFileSync(coordinatorPython, ['-B', fixturePath, '--birth', String(pid)],
+    {encoding: 'utf8', timeout: 10_000}));
+  const nativeBirth = process.platform === 'win32'
+    ? execFileSync(path.join(process.env.SystemRoot!, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+      ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command',
+        '(Get-Process -Id ' + pid + ').StartTime.ToUniversalTime().ToFileTimeUtc().ToString("x16")'],
+      {encoding: 'utf8', timeout: 15_000}).trim()
+    : fs.readFileSync('/proc/' + pid + '/stat', 'utf8').split(/\) /).at(-1)!.split(' ')[19];
+  assert.equal(birth, nativeBirth);
+  const observed = {pid, birth};
+  const windows = process.platform === 'win32';
+  const older = BigInt((windows ? '0x' : '') + birth) - 1n;
+  const outdated = {pid, birth: windows ? older.toString(16).padStart(16, '0') : older.toString()};
+  assert.ok(alive(observed));
+  assert.equal(alive(outdated), false);
+  assert.ok(processProbe('--stop', [outdated]));
+  assert.ok(alive(observed));
+  const exit = once(child, 'exit');
+  assert.ok(processProbe('--stop', [observed]));
+  await exit;
+  assert.equal(alive(observed), false);
 });

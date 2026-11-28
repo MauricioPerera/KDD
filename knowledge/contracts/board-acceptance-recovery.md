@@ -13,7 +13,7 @@ test_runner: node-test
 test_scope: infrastructure
 test_timeout: 360
 tests: 'tools/kdd-board/tests/board-acceptance-recovery.test.ts'
-tests_sha256: '7b9a75d61a5ccf9b84ca583573521308088e6fc85cb90d9c662f6c6ac6ef11ce'
+tests_sha256: 'c8df78fad2acf90cc2f23f08808d8607c13534be52fef910297b56b8c24074e9'
 oracle_files: ['tools/kdd-board/tests/board-acceptance-recovery.test.ts', 'tools/kdd-board/tests/board-recovery-server.mjs', 'tools/kdd-board/tests/project-fixture.ts', 'tests/fixtures/board_finish_acceptance.py', 'tests/fixtures/board_recovery_project.py', 'tests/test_generated_task_evidence.py', 'tests/test_fixture_preparation.py', 'tests/__init__.py', 'scripts/trusted_ci.py', 'tools/kdd-board/package.json', 'tools/kdd-board/package-lock.json']
 touch_only: ['tools/kdd-board/src/task-acceptance.ts', 'tools/kdd-board/src/git-api.ts', 'tools/kdd-board/src/git-task-store.ts', 'tools/kdd-board/src/server.ts', 'tools/kdd-board/src/task-acceptance-record.ts', 'scripts/tasks.py', 'scripts/task_git.py']
 budget:
@@ -51,7 +51,7 @@ Reutilizar el coordinador y la proyección de recibos vigentes.
 
 ## Tests
 
-HTTP, Git y oráculos reales en procesos separados. Interrumpir antes de despachar y durante la matriz. Comprobar identidad, bloqueos, deriva del SHA, archivos locales, reintento y recibo.
+HTTP, Git y oráculos reales en procesos separados. Interrumpir antes de despachar y durante la matriz. Comprobar identidad, bloqueos, deriva del SHA, archivos locales, reintento y recibo. La interrupción, la barrera y la limpieza cotejan PID e inicio.
 
 ## Constraints
 
