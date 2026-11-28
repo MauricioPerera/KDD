@@ -4,6 +4,8 @@ Bienvenido a la base de conocimiento del proyecto. El formato de los nodos está
 
 ## Referencia
 - [Revision proporcional antes del baseline](./baseline-risk-review.md)
+- [Aceptación obligatoria en el cierre de tareas](./contracts/task-finish-acceptance.md)
+- [Cierre con aceptación desde KDD Board](./contracts/board-finish-acceptance.md)
 - [Delegación efímera con Goldfish](./delegacion-efimera-goldfish.md)
 - [Vigencia de oráculos](./contracts/traceability-oracle-freshness.md)
 - [Criterios de cierre en CI](./contracts/completion-tested-criteria.md)
@@ -65,6 +67,8 @@ Bienvenido a la base de conocimiento del proyecto. El formato de los nodos está
 - [Diario Git del tablero](./contracts/board-git-journal.md)
 - [Interfaz Git del tablero](./contracts/board-git-ui.md)
 - [Relevo de revision en Board](./contracts/board-review-handoff.md)
+- [Piloto Chromium del relevo](./contracts/board-browser-pilot.md)
+- [Visor de evidencia de pruebas de Board](./contracts/board-test-evidence.md)
 - [Contratos de Desarrollo](./contracts/)
   - [Ejecutor de autoridad local](./contracts/local-authority.md) — permisos aplicados antes del IO.
   - [Planificador del sprint](./contracts/sprint-planner.md) — relaciones, ciclos, bloqueos y prioridades.
@@ -87,6 +91,7 @@ Bienvenido a la base de conocimiento del proyecto. El formato de los nodos está
   - [Gate de diagramas Mermaid (flowchart, Python puro)](./contracts/diagram-gate.md)
   - [Gate que ejecuta el test_command de cada contrato (Nivel 1)](./contracts/test-command-gate.md)
   - [Gate confiable para PR y referencia aprobada](./contracts/trusted-pr-gate.md)
+  - [Edicion de Pages y nombres de importacion protegidos](./contracts/trusted-pages-import-scope.md)
   - [Enforcement determinista de budgets](./contracts/budget-enforcement.md)
   - [Auditoria del diff contra contrato aprobado](./contracts/change-contract-audit.md)
   - [Adaptadores multilenguaje del auditor de cambios](./contracts/change-contract-languages.md)
@@ -191,6 +196,7 @@ Bienvenido a la base de conocimiento del proyecto. El formato de los nodos está
 - [Inventario verificable del CI en Pages](./pages-ci-inventory.md)
 - [Contador de Pages y discovery estricto](./contracts/pages-inventory.md)
 - [Transporte del inventario entre CI y Pages](./contracts/pages-inventory-ci.md)
+- [Temporizacion del fixture HTTP de Pages](./contracts/pages-artifact-fixture-timing.md)
 - [Sintaxis de workflows antes de fusionar](./workflow-syntax-ci.md)
 - [Validador con actionlint fijado](./contracts/workflow-syntax.md)
 - [Control de workflows en CI](./contracts/workflow-syntax-ci.md)
@@ -249,6 +255,7 @@ Bienvenido a la base de conocimiento del proyecto. El formato de los nodos está
 - [Aprobaciones, mutacion y formatos de Board](audit-remediation-approval-mutation-board.md)
 - [Identidad nativa de aprobaciones](contracts/task-approval-identity.md)
 - [Controles reales de mutacion](contracts/mutation-control-evidence.md)
+- [Prueba de regresion entre dos commits](contracts/regression-proof.md)
 - [Formatos SHA del tablero](contracts/board-sha-formats.md)
 - [Lecturas frescas y acotadas de main](contracts/task-main-read-budget.md)
 - [Contencion, identidad y coste de CI](audit-mutation-approval-ci.md)

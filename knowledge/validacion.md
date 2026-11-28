@@ -35,6 +35,10 @@ El CI nativo fija el auditor diferencial de Python por SHA y registra los hashes
 
 [Guía y uso](contracts/forbids-audit.md).
 
+## Prueba local de regresión
+
+[Uso y evidencia de la comparación con un oráculo sellado](../docs/reports/PRUEBA-LOCAL-REGRESION.md).
+
 ## Nivel 2 — Opcional (si el entorno del agente lo tiene)
 
 CCDD ofrece [integración nativa para funciones Python](native-level2.md) y el MCP `ccdd-complexity` con `lint_task_contract` y `run_integration_gate`. Si la política exige Nivel 2, su ausencia o fallo bloquea la verificación.
