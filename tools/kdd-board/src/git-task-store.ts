@@ -257,7 +257,13 @@ export class GitTaskStore {
     return this.boardAcceptance(args);
   }
 
-  recoverAcceptance(): Promise<AcceptanceDispatch | null> {
+  async recoverAcceptance(): Promise<AcceptanceDispatch | null> {
+    // Finish the read-only probe before leaving a child in the project directory.
+    const directory = execFileSync('git', ['-C',this.root,'rev-parse','--path-format=absolute','--git-common-dir'], {
+      cwd:this.root,encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout:30_000,windowsHide:true,
+    }).trim();
+    const state = path.join(directory,'kdd-board-acceptance.sqlite3');
+    if (!fs.lstatSync(state,{throwIfNoEntry:false})) return null;
     return this.boardAcceptance(['board-acceptance','recover','--board-pid',String(process.pid)]);
   }
 
