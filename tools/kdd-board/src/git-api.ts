@@ -16,6 +16,7 @@ const acceptanceSchema = z.object({
 export function createGitApi(store:GitTaskStore,readBody:Body,send:Send) {
   const bridge = createGitBridge(store);
   const acceptance = new TaskAcceptance(store);
+  void acceptance.recover().catch(error => console.error('Board acceptance recovery', taskError(error).code));
   const unavailable = () => {throw new BoardGitError('This operation is unavailable for Git tasks; use a canonical state transition',409);};
   const routes:Record<string,()=>unknown> = {
     'GET /api/board':()=>({mode:'git',sourceRef:'main',transitions}),
