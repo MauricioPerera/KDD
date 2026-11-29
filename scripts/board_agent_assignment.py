@@ -7,6 +7,7 @@ import io
 import json
 import os
 from pathlib import Path
+import shutil
 import stat
 import subprocess
 import sys
@@ -203,9 +204,25 @@ def _packet(record):
     }
 
 
+@contextmanager
+def _agent_workspace(root):
+    parent = _scratch_parent(root)
+    checkout = parent / ('kdd-agent-' + uuid4().hex)
+    # Windows' restricted shell needs the directory's normal inherited ACL.
+    checkout.mkdir(mode=0o777 if os.name == 'nt' else 0o700)
+    created = checkout.lstat()
+    try:
+        yield checkout
+    finally:
+        current = checkout.lstat()
+        _require(stat.S_ISDIR(current.st_mode) and not getattr(current, 'st_file_attributes', 0) & 0x400
+                 and os.path.samestat(created, current) and checkout.resolve() == checkout,
+                 'TASK_AGENT_FAILED', 'agent workspace identity changed before cleanup')
+        shutil.rmtree(checkout)
+
+
 def _run_agent(root, record, path):
-    with tempfile.TemporaryDirectory(prefix='kdd-agent-', dir=_scratch_parent(root)) as area:
-        checkout = Path(area).resolve()
+    with _agent_workspace(root) as checkout:
         before = _snapshot(root, record['branch_base'], checkout)
         env = {key: value for key, value in os.environ.items() if key.upper() in WORKER_ENV}
         env.update(PYTHONUTF8='1', PYTHONDONTWRITEBYTECODE='1')
