@@ -243,18 +243,22 @@ def _claimed(db, record, pid):
     return {'attempt': _view(claimed), 'dispatch_ticket': claimed['ticket']}
 
 
+def _reuse_active_attempt(active, task_id, tested):
+    if active['task_id'] != task_id:
+        raise TaskError('TASK_LOCK: another task is verifying acceptance')
+    if active['tested_commit'] != tested:
+        raise _wrong_candidate()
+    return {'attempt': _view(active)}
+
+
 def _enqueue(root, db, args):
     task_id, tested = args.task_id, args.tested_commit
-    if not tested or not valid_sha(tested):
+    if not valid_sha(tested):
         raise TaskError('TASK_INPUT: expected an exact tested commit')
     task_path(task_id)
     active = _row(db)
     if active is not None:
-        if active['task_id'] != task_id:
-            raise TaskError('TASK_LOCK: another task is verifying acceptance')
-        if active['tested_commit'] != tested:
-            raise _wrong_candidate()
-        return {'attempt': _view(active)}
+        return _reuse_active_attempt(active, task_id, tested)
     with suppress(TaskError):
         _retired_task_lock(root, db)
     context = _task_context(root, task_id)
