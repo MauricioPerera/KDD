@@ -16,7 +16,19 @@ export type GitTask = Record<string, any> & {id:string; task_id:string; status:s
 export type JournalEntry = {commit:string; status:string; reason:string};
 type Mutation = {commit:string; task:GitTask};
 type CommandMode = 'operation' | 'snapshot' | 'acceptance';
+export type AcceptanceAttempt = {
+  task_id: string;
+  run_id: string;
+  tested_commit: string;
+  approved_ref: string;
+} & ({state: 'running' | 'done'} | {state: 'failed'; error_code: string});
+export type AcceptanceDispatch = {
+  attempt: AcceptanceAttempt | null;
+  dispatch_ticket?: string;
+  closed?: boolean;
+};
 type AcceptanceContext = {
+  board_attempt: AcceptanceAttempt | null;
   task: GitTask;
   journal: JournalEntry[];
   observed_commit: string;
@@ -29,6 +41,7 @@ export type AcceptanceClosure = {
   receipt_sha256: string;
 };
 export type AcceptanceSnapshot = {
+  attempt: AcceptanceAttempt | null;
   status: string;
   approved_ref: string;
   observed_commit: string;
@@ -203,9 +216,10 @@ export class GitTaskStore {
   }
 
   async snapshotAcceptance(id: string): Promise<AcceptanceSnapshot> {
-    const context: AcceptanceContext = await this.query(['snapshot',identifier(id),'--acceptance-context']);
-    const {task, observed_commit, requires_acceptance} = context;
-    const snapshot = {status:task.status, approved_ref:task.approved_ref, observed_commit, requires_acceptance};
+    const context: AcceptanceContext = await this.query(['snapshot',identifier(id),'--acceptance-context','--board-state']);
+    const {task, observed_commit, requires_acceptance, board_attempt} = context;
+    const snapshot = {status:task.status, approved_ref:task.approved_ref, observed_commit, requires_acceptance,
+      attempt:board_attempt};
     if (!requires_acceptance || task.status !== 'done') return snapshot;
     return {...snapshot, closure:await this.acceptanceClosure(id,context)};
   }
@@ -236,9 +250,34 @@ export class GitTaskStore {
       closed_commit:closed, receipt_sha256:artifact.sha256};
   }
 
-  async finishAcceptance(id: string, testedCommit: string): Promise<void> {
+  async submitAcceptance(id: string, testedCommit: string, retry?: boolean): Promise<AcceptanceDispatch> {
+    const args = ['board-acceptance','submit','--task-id',identifier(id),'--tested-commit',testedCommit,
+      '--board-pid',String(process.pid)];
+    if (retry) args.push('--retry');
+    return this.boardAcceptance(args);
+  }
+
+  async recoverAcceptance(): Promise<AcceptanceDispatch | null> {
+    // Finish the read-only probe before leaving a child in the project directory.
+    const directory = execFileSync('git', ['-C',this.root,'rev-parse','--path-format=absolute','--git-common-dir'], {
+      cwd:this.root,encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout:30_000,windowsHide:true,
+    }).trim();
+    const state = path.join(directory,'kdd-board-acceptance.sqlite3');
+    if (!fs.lstatSync(state,{throwIfNoEntry:false})) return null;
+    return this.boardAcceptance(['board-acceptance','recover','--board-pid',String(process.pid)]);
+  }
+
+  async abandonAcceptance(ticket: string): Promise<void> {
+    await this.boardAcceptance(['board-acceptance','abandon','--ticket',ticket]);
+  }
+
+  private async boardAcceptance(args: string[]) {
+    return JSON.parse(await this.command([cli,'--repo-root',this.root,...args]));
+  }
+
+  async finishAcceptance(id: string, testedCommit: string, ticket: string): Promise<void> {
     await this.command([cli,'--repo-root',this.root,'finish',identifier(id),'--verify-acceptance',
-      '--expected-head',testedCommit,'--json'],undefined,'acceptance');
+      '--expected-head',testedCommit,'--board-ticket',ticket,'--json'],undefined,'acceptance');
   }
 
   async contracts(): Promise<{id:string; title:string}[]> {

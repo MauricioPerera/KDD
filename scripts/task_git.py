@@ -18,6 +18,7 @@ from validate_contracts import parse_frontmatter, validate_file
 
 
 _OBJECT_CACHE = ContextVar('kdd_git_objects', default=None)
+BOARD_ACCEPTANCE = ContextVar('kdd_board_acceptance', default=None)
 _JOURNAL_BATCH_SIZE = 32
 
 
@@ -63,9 +64,10 @@ def _key(root, kind, revision, *parts):
     return (identity, kind, revision, *parts)
 
 
-def _output(root, args):
+def _output(root, args, *, run=None):
     try:
-        result = subprocess.run(['git', '--literal-pathspecs', '-C', str(root), *args],
+        execute = run or subprocess.run
+        result = execute(['git', '--literal-pathspecs', '-C', str(root), *args],
                                 capture_output=True, text=True, encoding='utf-8', timeout=30)
     except (OSError, UnicodeError, subprocess.SubprocessError) as exc:
         raise TaskError('TASK_GIT: ' + str(exc)) from exc
@@ -818,16 +820,22 @@ def _initial_head(root):
     return head
 
 
+def git_common_directory(root):
+    directory = Path(git(root, 'rev-parse', '--git-common-dir'))
+    return (root / directory).resolve(strict=True)
+
+
 @contextmanager
 def _lock(root):
-    directory = Path(git(root, 'rev-parse', '--git-common-dir'))
-    lock = (root / directory).resolve() / 'kdd-tasks.lock'
+    lock = git_common_directory(root) / 'kdd-tasks.lock'
     try:
         descriptor = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
     except FileExistsError as exc:
         raise TaskError('TASK_LOCK: another coordinator owns the task lock') from exc
     try:
-        os.write(descriptor, str(os.getpid()).encode('ascii'))
+        attempt = BOARD_ACCEPTANCE.get()
+        marker = attempt.marker if attempt else str(os.getpid())
+        os.write(descriptor, marker.encode('ascii'))
         yield
     finally:
         os.close(descriptor)
@@ -1457,7 +1465,11 @@ def _finish_acceptance(root, task, metadata, plan):
     from verify_acceptance import _verify_acceptance
     snapshot = _acceptance_snapshot(root, plan)
     identity = plan.identity
-    run = partial(proof.subprocess.run, stdin=proof.subprocess.DEVNULL)
+    attempt = BOARD_ACCEPTANCE.get()
+    if attempt and attempt.approved_ref != identity['approved_ref']:
+        raise TaskError('TASK_RACE: the approved reference changed during dispatch')
+    execute = attempt.execute if attempt else proof.subprocess.run
+    run = partial(execute, stdin=proof.subprocess.DEVNULL)
     result = _verify_acceptance(root, identity['policy'], identity['approved_ref'], run)
     if result['state'] != 'acceptance_approved' or result['ok'] is not True:
         raise TaskError('TASK_ACCEPTANCE: ' + _acceptance_failure(result))
@@ -1571,6 +1583,9 @@ def _publish(root, head, changes, publication):
     created = False
     try:
         _clean_main(root, head)
+        attempt = BOARD_ACCEPTANCE.get()
+        if attempt:
+            attempt.before_publish()
         if branch:
             git(root, 'branch', branch, head)
             created = True
@@ -1578,8 +1593,9 @@ def _publish(root, head, changes, publication):
             path = safe_path(root, name)
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(content)
-        git(root, 'add', '--', *changes)
-        git(root, 'commit', '-m', message, '--only', '--', *changes)
+        write_git = attempt.write_git if attempt else git
+        write_git(root, 'add', '--', *changes)
+        write_git(root, 'commit', '-m', message, '--only', '--', *changes)
         return commit_sha(root, 'HEAD')
     except BaseException:
         if commit_sha(root, 'HEAD') == head:
