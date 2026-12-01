@@ -36,7 +36,26 @@ async function stop(child: ChildProcess) {
   await stopped;
 }
 
-async function project(t: TestContext, behavior = 'valid') {
+function standardVenv(area: string, env: NodeJS.ProcessEnv) {
+  const prefix = path.join(area, 'runtime');
+  execFileSync(python, ['-B','-m','venv','--without-pip',prefix], {env, timeout:45000});
+  const executable = path.join(prefix, process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
+  const purelib = execFileSync(executable, ['-B','-c','import sysconfig; print(sysconfig.get_path("purelib"))'],
+    {env, encoding:'utf8', timeout:12000}).trim();
+  const marker = path.join(area,'worker-interpreter.json');
+  const observer = [
+    'import json, os, sys',
+    'from pathlib import Path',
+    'if "work" in sys.argv and Path(sys.argv[0]).name == "board_agent_assignment.py":',
+    '    data = {"pid": os.getpid(), "prefix": sys.prefix}',
+    '    Path(' + JSON.stringify(marker) + ').write_text(json.dumps(data), encoding="utf-8")',
+    '',
+  ].join('\n');
+  fs.writeFileSync(path.join(purelib,'sitecustomize.py'),observer);
+  return {executable, prefix, marker};
+}
+
+async function project(t: TestContext, behavior = 'valid', useVenv = false) {
   const area = fs.realpathSync(tempOutsideGit('kdd-board-ephemeral-'));
   const root = path.join(area, 'project');
   const token = randomBytes(24).toString('hex');
@@ -55,6 +74,8 @@ async function project(t: TestContext, behavior = 'valid') {
     GIT_CONFIG_NOSYSTEM:'1', GIT_NO_REPLACE_OBJECTS:'1', PYTHONUTF8:'1', PYTHONDONTWRITEBYTECODE:'1',
     KDD_PYTHON:python, KDD_PROJECT_DIR:root, KDD_BOARD_TOKEN:token, KDD_BOARD_FINISH_PROBES:area,
     KDD_BOARD_AGENT_ARGV:JSON.stringify([process.execPath, worker, 'agent', area, behavior])});
+  const runtime = useVenv ? standardVenv(area,env) : null;
+  if (runtime) env.KDD_PYTHON = runtime.executable;
   delete env.NODE_TEST_CONTEXT;
   const {approved_ref, contract} = JSON.parse(execFileSync(python, ['-B', prepare, root],
     {env, encoding:'utf8', timeout:45000}));
@@ -90,7 +111,7 @@ async function project(t: TestContext, behavior = 'valid') {
     }
     return {request, stop:() => stop(child)};
   }
-  return {area, root, git, head, tip, ready, open, approved_ref, contract,
+  return {area, root, git, head, tip, ready, open, approved_ref, contract, runtime,
     agentRuns:() => lines('agent.jsonl'), oracleRuns:() => lines('runs.jsonl')};
 }
 
@@ -138,6 +159,33 @@ test('Board accepts the recorded approval only and the client cannot add an exec
   assert.equal(p.git('for-each-ref','refs/heads/task/TASK-001'), '');
   assert.equal(p.head(), p.ready);
   assert.equal(p.agentRuns().length, 0);
+});
+
+test('a standard Python venv preserves the worker identity across a Board restart', async t => {
+  const p = await project(t,'valid',true);
+  const runtime = p.runtime;
+  assert.ok(runtime);
+  const first = await p.open();
+  const started = began(await first.request(assignment,'POST',{approved_ref:p.approved_ref}), p.approved_ref);
+  const proposed = await proposal(first);
+  const observed = JSON.parse(fs.readFileSync(runtime.marker,'utf8'));
+  const common = p.git('rev-parse','--path-format=absolute','--git-common-dir');
+  const record = JSON.parse(fs.readFileSync(path.join(common,'kdd-board-assignments','TASK-001.json'),'utf8'));
+  const owner = JSON.parse(record.owner);
+  assert.equal(owner[1],observed.pid);
+  assert.ok(owner[2]);
+  assert.equal(fs.realpathSync(observed.prefix),fs.realpathSync(runtime.prefix));
+  assert.equal(record.assignment_id,started.assignment_id);
+  const before = p.head();
+  await first.stop();
+  const reopened = await p.open();
+  const retry = await reopened.request(assignment,'POST',{approved_ref:p.approved_ref});
+  assert.equal(retry.http,200);
+  assert.equal(retry.data.assignment_id,started.assignment_id);
+  assert.equal(retry.data.proposed_commit,proposed.proposed_commit);
+  assert.equal(p.head(),before);
+  assert.equal(p.agentRuns().length,1);
+  assert.equal(p.oracleRuns().length,0);
 });
 
 test('a fresh agent proposal and the same human confirmation survive restarts and close only once', async t => {
