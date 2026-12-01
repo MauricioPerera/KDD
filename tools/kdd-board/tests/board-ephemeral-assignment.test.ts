@@ -162,27 +162,51 @@ test('Board accepts the recorded approval only and the client cannot add an exec
 });
 
 test('a standard Python venv preserves the worker identity across a Board restart', async t => {
-  const p = await project(t,'valid',true);
+  const p = await project(t,'held',true);
   const runtime = p.runtime;
   assert.ok(runtime);
   const first = await p.open();
-  const started = began(await first.request(assignment,'POST',{approved_ref:p.approved_ref}), p.approved_ref);
-  const proposed = await proposal(first);
+  const payload = {approved_ref:p.approved_ref};
+  const started = began(await first.request(assignment,'POST',payload),p.approved_ref);
+  const before = p.head();
+  await waitFor(async () => {
+    const reply = await first.request(assignment);
+    assert.equal(reply.data?.state,'working',JSON.stringify(reply));
+    return p.agentRuns();
+  }, runs => runs.length === 1, 'venv agent subprocess');
   const observed = JSON.parse(fs.readFileSync(runtime.marker,'utf8'));
   const common = p.git('rev-parse','--path-format=absolute','--git-common-dir');
-  const record = JSON.parse(fs.readFileSync(path.join(common,'kdd-board-assignments','TASK-001.json'),'utf8'));
-  const owner = JSON.parse(record.owner);
-  assert.equal(owner[1],observed.pid);
-  assert.ok(owner[2]);
+  const file = path.join(common,'kdd-board-assignments','TASK-001.json');
+  const original = fs.readFileSync(file,'utf8');
+  const record = JSON.parse(original);
+  const [host,pid,birth] = JSON.parse(record.owner);
+  assert.equal(pid,observed.pid);
   assert.equal(fs.realpathSync(observed.prefix),fs.realpathSync(runtime.prefix));
   assert.equal(record.assignment_id,started.assignment_id);
-  const before = p.head();
+  const differentBirth = birth.replace(/\d+$/, (digits: string) => String(BigInt(digits) + 1n));
+  assert.notEqual(differentBirth,birth);
+  const stale = JSON.stringify({...record, owner:JSON.stringify([host,pid,differentBirth])});
+  // The fixture keeps the real worker alive until the release file is written.
+  fs.writeFileSync(file,stale);
+  try {
+    const rejected = await first.request(assignment);
+    assert.equal(rejected.http,200);
+    assert.equal(rejected.data.state,'failed');
+    assert.equal(rejected.data.error_code,'TASK_AGENT_INTERRUPTED');
+    assert.equal(fs.readFileSync(file,'utf8'),stale);
+  } finally {
+    fs.writeFileSync(file,original);
+  }
   await first.stop();
   const reopened = await p.open();
-  const retry = await reopened.request(assignment,'POST',{approved_ref:p.approved_ref});
-  assert.equal(retry.http,200);
-  assert.equal(retry.data.assignment_id,started.assignment_id);
-  assert.equal(retry.data.proposed_commit,proposed.proposed_commit);
+  const retry = began(await reopened.request(assignment,'POST',payload),p.approved_ref);
+  assert.equal(retry.assignment_id,started.assignment_id);
+  assert.equal(p.agentRuns().length,1);
+  fs.writeFileSync(path.join(p.area,'release-agent'),'');
+  await waitFor(() => JSON.parse(fs.readFileSync(file,'utf8')).state, state => state === 'proposed', 'persisted venv proposal');
+  const proposed = await proposal(reopened);
+  assert.equal(proposed.assignment_id,started.assignment_id);
+  assert.equal(p.tip(),proposed.proposed_commit);
   assert.equal(p.head(),before);
   assert.equal(p.agentRuns().length,1);
   assert.equal(p.oracleRuns().length,0);

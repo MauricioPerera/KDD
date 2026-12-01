@@ -13,7 +13,7 @@ test_runner: node-test
 test_scope: infrastructure
 test_timeout: 240
 tests: 'tools/kdd-board/tests/board-ephemeral-assignment.test.ts'
-tests_sha256: 'fc84af7a596a363eba4fa9ff43da5e23425a55f4b20b741cfcae4e2861618e3e'
+tests_sha256: '8f7083626a29cbab220f92e3dfc98476e089cd60f0d932770d0296784c0fc915'
 oracle_files: ['tools/kdd-board/tests/board-ephemeral-assignment.test.ts', 'tools/kdd-board/tests/board-ephemeral-fixture.mjs', 'tools/kdd-board/tests/project-fixture.ts', 'tests/fixtures/board_ephemeral_assignment.py', 'tests/fixtures/board_finish_acceptance.py', 'tests/test_generated_task_evidence.py', 'tests/test_fixture_preparation.py', 'tests/__init__.py', 'scripts/trusted_ci.py', 'tools/kdd-board/package.json', 'tools/kdd-board/package-lock.json']
 touch_only: ['tools/kdd-board/src/git-api.ts', 'tools/kdd-board/src/git-task-store.ts', 'tools/kdd-board/src/board-agent-assignment.ts', 'tools/kdd-board/public/git-board.js', 'scripts/board_agent_assignment.py', 'scripts/task_git.py']
 budget:
@@ -58,7 +58,7 @@ Reutilizar la rama, el bloqueo y la aceptación de KDD. El integrador local ante
 
 ## Tests
 
-Las integraciones usan Board HTTP, procesos nuevos, Git y el oráculo instrumentado de aceptación. Comprueban aprobación y autenticación, un despacho observable, envíos concurrentes y reinicio del Board que despachó a un trabajador vivo, entrega vacía o fuera de perímetro, deriva de main y del tip de la tarea, rechazo de un merge externo, confirmación explícita con su registro presente antes de cambiar la ref Git, recuperación después de reiniciar, el mismo identificador al repetir y la identidad, los IDs y el número de pasadas del recibo canónico. La prueba de vista ejecuta el JavaScript real de Board contra ese servidor HTTP en un DOM simulado. Una integración crea un `venv` estándar, observa el prefijo y el PID del proceso que ejecuta el encargo y comprueba la misma propuesta tras reiniciar Board. El piloto adicional usa el agente local real sobre TASK-007 del banco. El CI puede ejecutar las pruebas mediante un ejecutable determinista del fixture, sin contactar al proveedor del agente.
+Las integraciones usan Board HTTP, procesos nuevos, Git y el oráculo instrumentado de aceptación. Comprueban aprobación y autenticación, un despacho observable, envíos concurrentes y reinicio del Board que despachó a un trabajador vivo, entrega vacía o fuera de perímetro, deriva de main y del tip de la tarea, rechazo de un merge externo, confirmación explícita con su registro presente antes de cambiar la ref Git, recuperación después de reiniciar, el mismo identificador al repetir y la identidad, los IDs y el número de pasadas del recibo canónico. La prueba de vista ejecuta el JavaScript real de Board contra ese servidor HTTP en un DOM simulado. Una integración crea un `venv` estándar, coteja el prefijo y el PID del trabajador vivo y comprueba el rechazo del mismo PID con hora de inicio distinta. Reinicia Board con el agente activo y exige un único encargo que publica la propuesta en su rama. El piloto adicional usa el agente local real sobre TASK-007 del banco. El CI puede ejecutar las pruebas mediante un ejecutable determinista del fixture, sin contactar al proveedor del agente.
 
 ## Constraints
 
