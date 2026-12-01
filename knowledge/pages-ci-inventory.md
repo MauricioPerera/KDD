@@ -75,7 +75,8 @@ Pages descarga ambos nombres exactos del workflow_run.id y run_attempt que
 disparo el evento, en directorios ubuntu-latest y windows-latest separados.
 No selecciona latest, glob ni otro intento. actions:read permite esa lectura;
 los permisos de publicacion y la condicion de main exitoso se conservan.
-Instala requirements-change-audit.txt antes del discovery estricto.
+El discovery estricto usa `requirements-change-audit.txt` y el lock
+`tools/context-v03/requirements.txt`, instalado con `--require-hashes`.
 
 # Comprobaciones antes de publicar
 

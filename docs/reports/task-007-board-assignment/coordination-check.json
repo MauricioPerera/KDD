@@ -1,0 +1,70 @@
+{
+  "board_commit": "0dd3a767454be732eaea647f8b10713549bf67c1",
+  "tested_commit": "caf64167c17c1033477cd65b4e509877b4b22065",
+  "webmcp": {
+    "client": "app.js with real HTTP",
+    "tools": [
+      "list_tasks",
+      "get_task",
+      "create_task",
+      "update_task_status",
+      "task_history"
+    ],
+    "tool": "update_task_status",
+    "description": "Registra una transicion canonica con commit. Preparar exige SHA aprobado; iniciar propietario; bloquear/reanudar motivo; cerrar integra y verifica tests.",
+    "response": {
+      "isError": true,
+      "error": {
+        "code": "TASK_UNAVAILABLE",
+        "message": "Git coordinator unavailable",
+        "status": 503,
+        "details": {
+          "task_id": "TASK-007"
+        }
+      }
+    },
+    "before": "idle",
+    "after": "idle",
+    "unchanged_head": "caf64167c17c1033477cd65b4e509877b4b22065"
+  },
+  "clone_readback": {
+    "state": "done",
+    "closed_commit": "58535ddd16d3711be678e4de6d1a506521b48ddf",
+    "receipt_sha256": "6175115f92d91e263ac20a68ae3d19fe031ad9f23e5aaf7a0e5a4435a2275070",
+    "source_run_id": "28270421-8f62-4487-a5a6-f159666447d6",
+    "readback_run_id": "58535ddd16d3711be678e4de6d1a506521b48ddf",
+    "assignment": null
+  },
+  "requests": [
+    {
+      "method": "GET",
+      "route": "/api/tools",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "route": "/api/tasks/TASK-007/acceptance",
+      "status": 200
+    },
+    {
+      "method": "PATCH",
+      "route": "/api/tasks/TASK-007/status",
+      "status": 503
+    },
+    {
+      "method": "GET",
+      "route": "/api/tasks/TASK-007/acceptance",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "route": "/api/tasks/TASK-007/acceptance",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "route": "/api/tasks/TASK-007/assignment",
+      "status": 200
+    }
+  ]
+}

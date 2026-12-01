@@ -22,12 +22,13 @@ explica la separacion de permisos. No se despliega el HTML producido por un PR.
 
 ## Preview local
 
-Usa Python 3.11, Git y Node 24, desde la raiz del repositorio. Instala tambien
-los parsers fijados: los imports de discovery los necesitan aunque no se
-ejecuten los casos.
+Usa Python 3.11, Git y Node 24 desde la raíz del repositorio. Instala los
+parsers y las dependencias de compatibilidad de contexto fijados por el
+workflow. Discovery importa los módulos de prueba al enumerar los casos.
 
 ```sh
 python -m pip install --only-binary=:all: -r requirements-change-audit.txt
+python -m pip install --require-hashes --only-binary=:all: -r tools/context-v03/requirements.txt
 npm ci --prefix site --ignore-scripts --no-audit --no-fund
 python -m unittest tests/test_pages_build.py
 python site/build.py --output ../kdd-pages-preview --ci-run-url https://github.com/MauricioPerera/KDD/actions/runs/40141077949

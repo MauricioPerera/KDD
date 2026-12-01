@@ -20,6 +20,32 @@ esquemas WebMCP. Consultar `main` antes de reintentar una transicion.
 [errores HTTP y WebMCP](contracts/board-webmcp-errors.md),
 [catalogo](contracts/board-contract-refresh.md) y [recuperacion](contracts/board-polling-recovery.md).
 
+## Encargar una tarea a Codex
+
+Para usar Board con otro proyecto Git de KDD, instala sus dependencias con
+`npm ci --ignore-scripts --prefix tools/kdd-board`. Desde la raíz de KDD,
+indica el proyecto y el ejecutable local de Codex. Ejemplo en PowerShell.
+
+```powershell
+$env:KDD_PROJECT_DIR = 'C:\proyectos\mi-proyecto'
+$env:KDD_BOARD_AGENT_ARGV = ConvertTo-Json -Compress -InputObject @(
+  'C:\ruta\a\codex.exe', '-c', 'windows.sandbox="unelevated"'
+)
+npm --prefix tools/kdd-board start
+```
+
+Usa una sesión de Codex autenticada y una tarea `ready` con baseline
+aprobado y política de aceptación. Abre la tarea y pulsa **Encargar a Codex**.
+Board prepara una copia aislada. Pulsa **Consultar encargo** para ver el SHA
+de la propuesta y revisa el cambio con `git show` en el proyecto. Pulsa
+**Confirmar SHA e integrar** cuando apruebes ese SHA. Si Board se reinicia
+después de integrar, vuelve a la tarea en el mismo repositorio y pulsa
+**Retomar aceptación del SHA**.
+El cierre registra las dos pasadas sobre el commit integrado.
+
+[Contrato del encargo](contracts/board-ephemeral-assignment.md) ·
+[Piloto de TASK-007 y recibo](../docs/reports/KDD-BANCO-REGRESIONES-LECCIONES.md#encargo-efímero-y-cierre-de-task-007-desde-board)
+
 ## Retomar una revision
 
 Guardar `selection.json` en `.agents/logs/board-reviews/TASK-ID/` con SHA completos.
