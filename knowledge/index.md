@@ -3,35 +3,57 @@
 Bienvenido a la base de conocimiento del proyecto. El formato de los nodos está especificado en [OKF-SPEC](./OKF-SPEC.md).
 
 ## Referencia
-- [Revision proporcional antes del baseline](./baseline-risk-review.md) — propuesta de riesgo, fuentes exactas y hallazgos previos a la aprobacion humana.
+- [Revision proporcional antes del baseline](./baseline-risk-review.md)
+- [Aceptación obligatoria en el cierre de tareas](./contracts/task-finish-acceptance.md)
+- [Cierre con aceptación desde KDD Board](./contracts/board-finish-acceptance.md)
+- [Recuperación del cierre con aceptación de Board](./contracts/board-acceptance-recovery.md)
+- [Lecciones del banco de regresiones web](../docs/reports/KDD-BANCO-REGRESIONES-LECCIONES.md)
+- [Delegación efímera con Goldfish](./delegacion-efimera-goldfish.md)
+- [Vigencia de oráculos](./contracts/traceability-oracle-freshness.md)
+- [Criterios de cierre en CI](./contracts/completion-tested-criteria.md)
+- [Procedencia de licencias](./contracts/compliance-scan-provenance.md)
 - [Contrato de revision proporcional](./contracts/baseline-risk-review.md)
 - [Entrada previa al baseline](./contracts/baseline-review-entrypoint.md)
+- [Preparacion local de revisiones con Codex VPS](./contracts/vps-baseline-review.md)
+- [Coordinacion de revisiones con Codex VPS](./contracts/vps-baseline-automation.md)
+- [Prueba SSH de revisiones con Codex VPS](./contracts/vps-baseline-ssh-proof.md)
 - [Flujo ligero para cambios pequenos](./odd-lightweight.md)
 - [Contrato del flujo ligero](./contracts/odd-lightweight.md)
 - [Referencia aprobada de aceptación en CI](./contracts/acceptance-baseline-routing.md)
 - [Barrera de terminacion de procesos](./process-exit-barrier.md) — handles propios senalados y limpieza acotada antes de liberar comandos.
 - [Contrato de barrera de terminacion](./contracts/process-exit-barrier.md)
-- [Coste de lectura del historial](./task-history-read-cost.md) — propuesta de cache por operacion y padres por lote, conservando la auditoria completa.
+- [Coste de lectura del historial](./task-history-read-cost.md)
 - [Estado verificable de KDD](./estado-actual-kdd.md) — capacidades integradas, evidencia de main/Pages, pendientes vigentes y cortes historicos.
+- [Piloto de KDD como complemento](./piloto-kdd-complemento.md)
+- [Instalación reutilizable de KDD](./contracts/reusable-kdd-adoption.md)
+- [Revision ODD y EGM](./contracts/plugin-odd-egm-review.md)
+- [IDs por pasada](./contracts/adoption-oracle-pass-identity.md)
+- [Bateria adversarial](./contracts/adoption-adversarial.md)
+- [Preparacion de la semilla de adopcion](./contracts/adoption-runtime-fixture-seed.md)
+- [Metodo enlazado](./contracts/adoption-bound-method-identity.md) · [Pin del piloto](./contracts/plugin-pilot-pin-guide.md)
+- [Referencia aprobada de calidad](./contracts/adoption-quality-reference.md)
+- [Validación confiable de PR del consumidor](./contracts/adoption-trusted-pr.md)
+- [Preparación de proyectos Python existentes](./contracts/adoption-python-preparation.md)
+- [Verificación y actualización del pin del validador](./contracts/adoption-validator-pin-lifecycle.md)
 - [Calidad de producto desde el arranque](./bootstrap-product-quality-ci.md) — CI obligatorio sobre politica propia y referencia revisada.
 - [Optimizacion de CI](./contracts/ci-execution-deduplication.md) — agrupacion local de comandos identicos, concurrencia de PR y medicion antes/despues.
 - [Tareas con Git](./git-tasks.md) — CLI local, nodos Task y estados registrados por commits en main.
 - [Perfiles de adopción KDD](./adoption-profiles.md) — perfiles minimal, standard, strict y acceptance para incorporar controles progresivamente.
 - [Sprints orientados a resultados](./sprints.md) — protocolo piloto opt-in para seleccionar backlog, admitir tareas y medir consumo por resultado aceptado.
-- [Por que KDD](./por-que-kdd.md) — posicionamiento honesto frente a Spec Kit, BMAD-METHOD y un AGENTS.md solo: que verifica distinto KDD, y en que casos no conviene.
-- [Quickstart](./quickstart.md) — tutorial paso a paso y ejecutable: de clonar la plantilla a tu primer task contract propio en verde.
-- [Glosario](./glosario.md) — indice unico de los ~20 terminos propios de OKF+CCDD, con link al nodo normativo de cada uno.
-- [Guia humana de supervision](./supervision-humana.md) — checklist para quien revisa un PR producido con KDD sin haber leido todo el proceso interno.
+- [Por que KDD](./por-que-kdd.md) — comparacion con Spec Kit, BMAD-METHOD y AGENTS.md.
+- [Quickstart](./quickstart.md) — clonar la plantilla y validar el primer contrato.
+- [Glosario](./glosario.md) — terminos de OKF y CCDD.
+- [Guia humana de supervision](./supervision-humana.md) — checklist para revisar un PR.
 - [MCP server propio](./mcp-server.md) — como instalar y registrar los gates de KDD como tools MCP (opt-in, no Nivel 1).
 - [Especificación OKF](./OKF-SPEC.md) — spec normativa de nodos OKF.
-- [Metodología de ejecución por contratos](./metodologia-ejecucion.md) — proceso operativo de nivel proyecto (specs/, docs/reports/, delegación y verificación).
+- [Metodología de ejecución por contratos](./metodologia-ejecucion.md)
 - [Validación de contratos](./validacion.md) — nodo canónico: niveles 1 y 2, gate multi-lenguaje, export, precedencia del budget y ciclo de vida.
-- [Casos reales de la metodología](./casos-reales.md) — incidentes verificados que motivaron las reglas; evidencia separada del proceso normativo.
-- [Upgrade de la plantilla](./plantilla-upgrade.md) — qué es infraestructura sobreescribible desde upstream vs. propiedad del proyecto; procedimiento manual de upgrade.
+- [Casos reales de la metodología](./casos-reales.md)
+- [Upgrade de la plantilla](./plantilla-upgrade.md)
 - [Rule contract](./rule-contract-spec.md) — vertiente que valida reglas de negocio como datos declarativos (no solo código); familias, golden set y frontera dato/lógica.
 - [Behavior contracts v1](./behavior-contract-spec.md) — propiedades ejecutables opcionales, evidencia estructurada y frontera explícita de garantía.
 - [Puente GAME Protocol](./game-data-bridge.md) — receta canónica para poner datos de juego (gameplay as data) bajo contratos KDD: toolchain vendoreado, perfil propio, oráculo sellado con lint/export/no-drift.
-- [Patrón de estructura para paneles admin](./patron-panel-admin.md) — convención de sidebar por entidad, listados sin ID crudo y rutas separadas para auth/recuperación/verificación, contra la tendencia del LLM a apilar todo en una vista. Sin gate propio (no es un dominio de Capa 3): es referencia a aplicar y verificar a mano.
+- [Patrón de estructura para paneles admin](./patron-panel-admin.md) — navegacion por entidad y rutas de autenticacion, con revision manual.
 - [Diagram contract](./diagram-contract-spec.md) — convención para referenciar diagramas Mermaid verificables desde un concept doc OKF; formato del `.diagram-contract.json`; alcance (solo flowchart) y relación con el proyecto hermano `mermaid-gate`.
 - [Mermaid como DSL: tradeoffs](./mermaid-dsl-tradeoffs.md) — por qué Mermaid generado por IA es mal fit como DSL de una plataforma de automatización (sintaxis frágil, sin semántica nativa, sin round-trip), y por qué esas mismas propiedades invertidas son justo las tres que KDD exige a todo artefacto (diffable, escribible por agente sin GUI, verificable por máquina).
 
@@ -46,6 +68,9 @@ Bienvenido a la base de conocimiento del proyecto. El formato de los nodos está
 - [Integracion Git de KDD Board](./board-git.md)
 - [Diario Git del tablero](./contracts/board-git-journal.md)
 - [Interfaz Git del tablero](./contracts/board-git-ui.md)
+- [Relevo de revision en Board](./contracts/board-review-handoff.md)
+- [Piloto Chromium del relevo](./contracts/board-browser-pilot.md)
+- [Visor de evidencia de pruebas de Board](./contracts/board-test-evidence.md)
 - [Contratos de Desarrollo](./contracts/)
   - [Ejecutor de autoridad local](./contracts/local-authority.md) — permisos aplicados antes del IO.
   - [Planificador del sprint](./contracts/sprint-planner.md) — relaciones, ciclos, bloqueos y prioridades.
@@ -68,6 +93,7 @@ Bienvenido a la base de conocimiento del proyecto. El formato de los nodos está
   - [Gate de diagramas Mermaid (flowchart, Python puro)](./contracts/diagram-gate.md)
   - [Gate que ejecuta el test_command de cada contrato (Nivel 1)](./contracts/test-command-gate.md)
   - [Gate confiable para PR y referencia aprobada](./contracts/trusted-pr-gate.md)
+  - [Edicion de Pages y nombres de importacion protegidos](./contracts/trusted-pages-import-scope.md)
   - [Enforcement determinista de budgets](./contracts/budget-enforcement.md)
   - [Auditoria del diff contra contrato aprobado](./contracts/change-contract-audit.md)
   - [Adaptadores multilenguaje del auditor de cambios](./contracts/change-contract-languages.md)
@@ -84,6 +110,16 @@ Bienvenido a la base de conocimiento del proyecto. El formato de los nodos está
   - [Ejemplo multi-lenguaje: greet en Node.js](./contracts/example-node-greet.md)
   - [Gate de atestacion de reportes locales](./contracts/attestation-gate.md)
   - [Capa de despacho del MCP server de gates KDD](./contracts/mcp-gate-dispatch.md)
+  - [Aislamiento de stdin en MCP stdio](./contracts/mcp-stdio-child-input.md)
+  - [Evidencia minima de escaneos obligatorios](./contracts/required-findings-envelope.md)
+  - [Diagnosticos JSON de findings](./contracts/findings-json-diagnostics.md)
+  - [Entradas de CLI de validacion](./contracts/validator-cli-inputs.md)
+  - [Identidad de aceptacion](./contracts/acceptance-identity.md)
+  - [Garantias atomicas heredadas por los grupos](./contracts/group-atomic-oracle-proof.md)
+  - [Perimetro completo de renombres](./contracts/change-audit-rename-endpoints.md)
+  - [Dependencias TypeScript con import equals](./contracts/typescript-import-equals-audit.md)
+  - [Evidencia completa del oraculo de Board legacy](./contracts/board-legacy-oracle-inventory.md)
+  - [Entrega de conceptos bajo el prefijo de Pages](./contracts/pages-concept-publisher-scope.md)
   - [Preflight: dry-run local de los 19 gates](./contracts/preflight.md)
   - [Auditor de seals débiles (advisory, no es un gate)](./contracts/seal-audit.md) — `scripts/audit_seals.py`
   - [Auditor de `forbids` (advisory, no es un gate)](./contracts/forbids-audit.md) — `scripts/audit_forbids.py`
@@ -150,6 +186,7 @@ Bienvenido a la base de conocimiento del proyecto. El formato de los nodos está
 - [Correccion de confianza y fiabilidad del CI](./ci-audit-remediation.md)
 - [Arranque de CI desde runtime confiable](./contracts/ci-trusted-execution.md)
 - [Timeout del arbol de procesos](./contracts/process-tree-timeout.md)
+- [Creacion directa de procesos Windows](./contracts/process-job-at-creation.md)
 - [Readiness de fixtures de procesos](./process-fixture-readiness.md)
 - [Contrato de regresion del fixture de procesos](./contracts/process-fixture-readiness.md)
 - [Arranque y causa del timeout de tareas](./process-task-fixture.md)
@@ -161,6 +198,7 @@ Bienvenido a la base de conocimiento del proyecto. El formato de los nodos está
 - [Inventario verificable del CI en Pages](./pages-ci-inventory.md)
 - [Contador de Pages y discovery estricto](./contracts/pages-inventory.md)
 - [Transporte del inventario entre CI y Pages](./contracts/pages-inventory-ci.md)
+- [Temporizacion del fixture HTTP de Pages](./contracts/pages-artifact-fixture-timing.md)
 - [Sintaxis de workflows antes de fusionar](./workflow-syntax-ci.md)
 - [Validador con actionlint fijado](./contracts/workflow-syntax.md)
 - [Control de workflows en CI](./contracts/workflow-syntax-ci.md)
@@ -183,6 +221,13 @@ Bienvenido a la base de conocimiento del proyecto. El formato de los nodos está
 - [Contrato de CLI y calidad](./contracts/traceability-cli.md)
 
 - [Aprobacion integrada de calidad](quality-approval.md)
+- [Evidencia de oraculos en aprobaciones](contracts/quality-required-oracle-evidence.md)
+- [Perimetro Git en la aprobacion de calidad](contracts/quality-approval-perimeter.md)
+- [Guardrail de tarea antes del recorte](contracts/context-task-guardrail.md)
+- [Presupuestos Python de funciones modificadas](contracts/changed-python-budgets.md)
+- [Recibo del alcance de presupuestos](contracts/changed-budget-receipt.md)
+- [Origen aprobado del auditor de presupuestos](contracts/changed-budget-ci-source.md)
+- [Cobertura de Python en CI](contracts/ci-measured-coverage.md)
 - [Objetivo de cierre operativo de KDD](operational-closure.md)
 - [Aprobaciones externas aisladas](approval-registry.md)
 - [Contrato del selector de referencias](contracts/approval-registry.md)
@@ -212,6 +257,7 @@ Bienvenido a la base de conocimiento del proyecto. El formato de los nodos está
 - [Aprobaciones, mutacion y formatos de Board](audit-remediation-approval-mutation-board.md)
 - [Identidad nativa de aprobaciones](contracts/task-approval-identity.md)
 - [Controles reales de mutacion](contracts/mutation-control-evidence.md)
+- [Prueba de regresion entre dos commits](contracts/regression-proof.md)
 - [Formatos SHA del tablero](contracts/board-sha-formats.md)
 - [Lecturas frescas y acotadas de main](contracts/task-main-read-budget.md)
 - [Contencion, identidad y coste de CI](audit-mutation-approval-ci.md)
@@ -286,9 +332,12 @@ Bienvenido a la base de conocimiento del proyecto. El formato de los nodos está
 
 - [Lecturas agrupadas del baseline](contracts/baseline-git-batch.md)
 
-- [Margen estable del post-init Windows](postinit-windows-runtime.md)
+- [Post-init de Windows y evidencia de cierre en main](postinit-windows-runtime.md)
 - [Identidad fisica de raiz para las claves](contracts/task-root-identity.md)
 - [Tiempo completo de init en CI](contracts/postinit-command-timing.md)
+- [Progreso recuperable del post-init de Windows](contracts/postinit-ci-progress.md)
+- [Particiones completas del post-init de Windows](contracts/postinit-windows-partitions.md)
+- [Plazo comun de las particiones de Windows](contracts/postinit-windows-common-deadline.md)
 - [Reducir trabajo repetido de fixtures del post-init](contracts/postinit-fixture-work.md)
 - [Copia acotada del fixture de perfil ya inicializado](contracts/postinit-initialized-profile-copy.md)
 - [Orden medido de modulos post-init](postinit-module-order.md)
@@ -328,3 +377,18 @@ Bienvenido a la base de conocimiento del proyecto. El formato de los nodos está
 - [Objetos originales del baseline de calidad](contracts/quality-approved-objects.md)
 - [Hashes exactos del manifiesto](contracts/quality-manifest-bytes.md)
 - [Reinicio con requisitos secretos](contracts/board-secret-restart.md)
+
+- [Correcciones prioritarias de la auditoria EGM](egm-p1-remediation.md)
+- [Evidencia instrumentada para tareas](contracts/task-oracle-execution-proof.md)
+- [Vinculo del guard con el evento](contracts/trusted-pr-event-binding.md)
+- [Checkout aislado de la accion compuesta](contracts/composite-quality-checkout.md)
+
+- [Diagnostico de tiempos de CI](ci-timing-diagnostics.md)
+- [Publicacion de tiempos por modulo y contrato](contracts/ci-timing-diagnostics.md)
+- [Recibos de la validacion Windows](contracts/ci-windows-board-receipts.md)
+- [Reparto de la validacion Windows](contracts/ci-windows-board-routing.md)
+
+- [Lectura conjunta de nodo y diario en Board](contracts/board-task-snapshot.md)
+
+- [Lecturas agrupadas en ready y finish de tareas Git](contracts/task-transition-read-cost.md)
+- [Semillas privadas de tareas Git](contracts/task-fixture-stage-reuse.md)

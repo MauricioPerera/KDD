@@ -29,7 +29,8 @@ class Rejected(ValueError):
 
 
 def git(root, *args):
-    result = subprocess.run(['git', '--no-replace-objects', '-C', str(root), *args],
+    result = subprocess.run(['git', '--no-replace-objects', '--no-optional-locks',
+                             '-C', str(root), *args],
                             capture_output=True, timeout=30, check=False)
     if result.returncode:
         raise Rejected('Git operation failed: ' + result.stderr.decode('utf-8', 'replace').strip())
@@ -117,6 +118,7 @@ def unique_object(pairs):
 
 TASK_MODULES = ('validate_tasks.py', 'task_git.py', 'task_model.py',
                 'task_evidence.py', 'validate_contracts.py')
+TASK_INVENTORY_MODULE = 'scripts/oracle_inventory.py'
 ORACLE_MODULES = ('mutation_audit.py', 'audit_seals.py', 'validate_contracts.py', 'process_tree.py')
 CONTROL_MODULES = ('validate_budgets.py', 'validate_contracts.py')
 
@@ -265,48 +267,135 @@ def normalized(content):
     return content.replace(b'\r\n', b'\n').replace(b'\r', b'\n')
 
 
-def changed_paths(root, commit):
-    names = set()
-    commands = [
-        ('diff', '--no-ext-diff', '--no-renames', '--name-only', '-z', commit, '--'),
-        ('diff', '--no-ext-diff', '--no-renames', '--name-only', '-z', '--cached', commit, '--'),
-        ('diff', '--no-ext-diff', '--no-renames', '--name-only', '-z', '--'),
-        ('ls-files', '--others', '--exclude-standard', '-z'),
-    ]
-    for command in commands:
-        names.update(p.decode('utf-8') for p in git(root, *command).split(b'\x00') if p)
-    return names
+def _committed_changes(root, commit):
+    records = git(root, 'diff', '--raw', '-z', '--no-abbrev', '--no-ext-diff',
+                  '--no-renames', '--ignore-submodules=none', commit, 'HEAD', '--').split(b'\0')[:-1]
+    return {path.decode('utf-8'): header[1:].split()
+            for header, path in zip(records[::2], records[1::2])}
+
+
+def _marked_entries(root):
+    entries = git(root, 'ls-files', '-v', '--stage', '-z').split(b'\0')
+    for entry in entries[:-1]:
+        if entry[:1] not in (b'h', b'S', b's'):
+            continue
+        header, name = entry.split(b'\t', 1)
+        _, mode, oid, stage = header.split()
+        name = name.decode('utf-8')
+        if stage != b'0':
+            raise Rejected('Cannot verify marked index entry: ' + name)
+        yield name, mode, oid
+
+
+def _marked_file_changed(root, entry, filemode):
+    name, mode, expected = entry
+    path = safe_path(root, name)
+    try:
+        info = path.lstat()
+    except (FileNotFoundError, NotADirectoryError):
+        return True
+    if (not stat.S_ISREG(info.st_mode) or getattr(info, 'st_file_attributes', 0) & 0x400
+            or mode not in (b'100644', b'100755')):
+        raise Rejected('Cannot verify marked file type: ' + name)
+    executable = bool(info.st_mode & stat.S_IXUSR)
+    if filemode and executable != (mode == b'100755'):
+        return True
+    # Git applies its built-in conversions, including text and CRLF. An external
+    # clean filter can execute arbitrary code during this extra inspection.
+    attributes = git(root, 'check-attr', '-z', 'filter', '--', name).split(b'\0')
+    if attributes[2] not in (b'unspecified', b'unset'):
+        raise Rejected('Cannot verify marked file with a clean filter: ' + name)
+    return git(root, 'hash-object', '--path=' + name, '--', name).strip() != expected
+
+
+def _marked_changes(root):
+    entries = list(_marked_entries(root))
+    if not entries:
+        return set()
+    filemode = git(root, 'config', '--type=bool', '--default=true', 'core.filemode').strip() == b'true'
+    return {entry[0] for entry in entries if _marked_file_changed(root, entry, filemode)}
+
+
+def _uncommitted_changes(root):
+    # Unlike porcelain diff's auto-refresh, status with no optional locks can
+    # compare stale stat entries without updating the project's index on disk.
+    # Its staged changes are relative to HEAD; the union with the committed
+    # diff covers staged differences relative to the approved commit as well.
+    status = git(root, 'status', '--porcelain=v1', '-z', '--no-renames',
+                 '--untracked-files=all', '--ignore-submodules=none')
+    names = {row[3:].decode('utf-8') for row in status.split(b'\0') if row}
+    return names | _marked_changes(root)
+
+
+def changed_paths(root, commit, *, committed=None):
+    if committed is None:
+        committed = _committed_changes(root, commit)
+    return committed.keys() | _uncommitted_changes(root)
 
 
 _TASK_AUDIT = """import json,sys
 from pathlib import Path
-sys.path.insert(0,sys.argv[1])
+sys.path.insert(0, sys.argv[1])
 import task_git as journal
 from validate_contracts import parse_frontmatter
 from validate_tasks import validate_range
-root,approved,head=Path(sys.argv[2]),sys.argv[3],sys.argv[4]
-policy=json.loads(sys.stdin.read())
-tasks=journal.read_tasks(root,head)
-artifacts,nodes=[],[]
-for entry in policy['generated_task_evidence']:
-    contract=entry['contract']
-    metadata,_=parse_frontmatter(journal.blob(root,approved,contract))
-    if not isinstance(metadata,dict) or metadata.get('tests') not in policy['protected']:
+
+root, approved, head = Path(sys.argv[2]), sys.argv[3], sys.argv[4]
+policy = json.loads(sys.stdin.read())
+protected = set(policy['protected'])
+
+def contract_at(contract, revision):
+    metadata, _ = parse_frontmatter(journal.blob(root, revision, contract))
+    if not isinstance(metadata, dict):
+        raise SystemExit('Invalid generated task contract: ' + contract)
+    return metadata
+
+def inventory_for(contract, task):
+    metadata = contract_at(contract, approved)
+    if metadata.get('tests') not in protected:
         raise SystemExit('Generated task oracle must be protected')
-    identifier=entry['task_id']
-    node='knowledge/tasks/'+identifier+'.md'
-    task=tasks.get(identifier)
+    refs = ()
+    task_metadata = metadata
+    if task and task['status'] == 'done':
+        refs = task['approved_ref'], task['verified_ref']
+        task_metadata = contract_at(contract, refs[0])
+    if 'oracle_files' not in metadata and 'oracle_files' not in task_metadata:
+        return set()
+    helper = 'scripts/oracle_inventory.py'
+    if helper not in protected:
+        raise SystemExit('Generated task inventory helper must be protected: ' + helper)
+    from oracle_inventory import inventory_paths
+    names = sorted(set(inventory_paths(metadata)) | set(inventory_paths(task_metadata)))
+    missing = sorted(set(names) - protected)
+    if missing:
+        raise SystemExit('Generated task inventory must be protected: ' + ', '.join(missing))
+    expected = journal._oracle_artifacts(root, approved, [contract, *names])
+    binary = journal._oracle_binary_paths(root, approved, names)
+    for revision in dict.fromkeys(refs):
+        if revision != approved:
+            current = journal._oracle_artifacts(root, revision, expected)
+            different = journal._different_oracle(current, expected, binary)
+            if different:
+                raise SystemExit('Generated task differs from quality approval: ' + different)
+    return binary
+
+tasks = journal.read_tasks(root, head)
+artifacts, nodes, binary = [], [], set()
+for entry in policy['generated_task_evidence']:
+    contract, identifier = entry['contract'], entry['task_id']
+    task = tasks.get(identifier)
     if task is not None:
-        nodes.append(node)
-        if task['contract']!=contract:
+        nodes.append('knowledge/tasks/' + identifier + '.md')
+        if task['contract'] != contract:
             raise SystemExit('Generated task contract mismatch')
-        if task['status']=='done':
+        if task['status'] == 'done':
             artifacts.append(task['evidence'])
-chain=journal.git(root,'rev-list','--first-parent','--reverse',head).splitlines()
-findings=validate_range(root,chain[0],head)
+    binary.update(inventory_for(contract, task))
+chain = journal.git(root, 'rev-list', '--first-parent', '--reverse', head).splitlines()
+findings = validate_range(root, chain[0], head)
 if findings:
-    raise SystemExit('Generated task history rejected: '+'; '.join(findings))
-print(json.dumps({'artifacts':artifacts,'nodes':nodes}))
+    raise SystemExit('Generated task history rejected: ' + '; '.join(findings))
+print(json.dumps({'artifacts': artifacts, 'nodes': nodes, 'binary': sorted(binary)}))
 """
 
 
@@ -320,7 +409,11 @@ def _task_manifest(root, commit, policy, approved, cache):
             raise Rejected('Trusted task bundle must be outside the checkout')
         for name in TASK_MODULES:
             (bundle / name).write_bytes(approved['scripts/' + name])
-        env = dict(os.environ, PYTHONDONTWRITEBYTECODE='1', PYTHONUTF8='1')
+        if TASK_INVENTORY_MODULE in approved:
+            _approved_regular(root, commit, TASK_INVENTORY_MODULE, 'task inventory module')
+            (bundle / Path(TASK_INVENTORY_MODULE).name).write_bytes(approved[TASK_INVENTORY_MODULE])
+        env = dict(os.environ, PYTHONDONTWRITEBYTECODE='1', PYTHONUTF8='1',
+                   GIT_NO_REPLACE_OBJECTS='1')
         for name in ('PYTHONPATH', 'GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR'):
             env.pop(name, None)
         result = subprocess.run([sys.executable, '-I', '-c', _TASK_AUDIT,
@@ -331,20 +424,20 @@ def _task_manifest(root, commit, policy, approved, cache):
         raise Rejected('Task evidence audit failed: ' + result.stderr.strip())
     try:
         report = json.loads(result.stdout)
-        artifacts, nodes = report['artifacts'], report['nodes']
+        artifacts, nodes, binary = report['artifacts'], report['nodes'], report['binary']
         names = artifacts + nodes
         blobs = _objects(root, [head + ':' + name for name in names])
         manifest = {name: blobs[head + ':' + name] for name in names}
     except (ValueError, KeyError, TypeError) as exc:
         raise Rejected('Invalid trusted task manifest') from exc
-    cache[head] = (artifacts, manifest)
+    cache[head] = (artifacts, manifest, set(binary))
     return cache[head]
 
 
 def _generated_integrity(root, commit, policy, approved, cache):
     if 'generated_task_evidence' not in policy:
-        return set()
-    artifacts, manifest = _task_manifest(root, commit, policy, approved, cache)
+        return set(), set()
+    artifacts, manifest, binary = _task_manifest(root, commit, policy, approved, cache)
     indices = _objects(root, [':' + name for name in manifest], allow_missing=True)
     for name, expected in manifest.items():
         path = safe_path(root, name)
@@ -361,7 +454,21 @@ def _generated_integrity(root, commit, policy, approved, cache):
     for name in declared - manifest.keys():
         if safe_path(root, name).exists():
             raise Rejected('Generated task node must be committed: ' + name)
-    return set(artifacts)
+    return set(artifacts), binary
+
+
+def _check_committed_protected(root, committed, approved, exact_paths):
+    # Raw tree entries retain type and mode even for same-content changes.
+    changed = {}
+    for name in approved.keys() & committed.keys():
+        old_mode, new_mode, _, oid, _ = committed[name]
+        if old_mode != new_mode or new_mode not in (b'100644', b'100755'):
+            raise Rejected('Protected committed mode changed: ' + name)
+        changed[name] = oid.decode('ascii')
+    contents = _objects(root, changed.values())
+    for name, oid in changed.items():
+        if not oracle_equal(contents[oid], approved[name], name in exact_paths):
+            raise Rejected('Protected file changed: ' + name + ' (committed HEAD)')
 
 
 def _protected_integrity(root, approved, exact_paths=()):
@@ -382,11 +489,13 @@ def integrity(root, commit, policy, approved, cache=None):
         for name in policy[field]:
             safe_path(root, name)
     cache = {} if cache is None else cache
-    _protected_integrity(root, approved, cache.get('oracle_exact_paths', ()))
-    generated = _generated_integrity(root, commit, policy, approved,
-                                     cache if cache is not None else {})
+    generated, binary = _generated_integrity(root, commit, policy, approved, cache)
+    exact_paths = binary.union(cache.get('oracle_exact_paths', ()))
+    _protected_integrity(root, approved, exact_paths)
+    committed = _committed_changes(root, commit)
+    _check_committed_protected(root, committed, approved, exact_paths)
     allowed = set(policy['implementation']) | set(policy['pm']) | generated
-    for name in changed_paths(root, commit):
+    for name in changed_paths(root, commit, committed=committed):
         safe_path(root, name)
         if name not in allowed and name not in approved:
             raise Rejected('Outside approved perimeter: ' + name)
@@ -703,7 +812,7 @@ def _checks(root, commit, policy, approved, run):
             _run_check(root, context, check, iteration)
 
 
-def approve(root, policy_path, reference):
+def approve(root, policy_path, reference, *, require_oracle_reviews=False):
     root = root.resolve(strict=True)
     actual = Path(git(root, 'rev-parse', '--show-toplevel').decode().strip()).resolve()
     if actual != root:
@@ -712,6 +821,8 @@ def approve(root, policy_path, reference):
     commit = approved_commit(root, reference)
     raw = git(root, 'show', commit + ':' + policy_path)
     policy = validate_policy(root, json.loads(raw, object_pairs_hook=unique_object))
+    if require_oracle_reviews and 'oracle_reviews' not in policy:
+        raise Rejected('ORACLE_REQUIRED: approved quality policy must declare oracle_reviews')
     helper = commit + ':scripts/process_tree.py'
     objects = _objects(root, [commit + ':' + name for name in policy['protected']] + [helper])
     approved = {name: objects[commit + ':' + name] for name in policy['protected']}
@@ -726,9 +837,11 @@ def main():
     parser.add_argument('--repo-root', default='.')
     parser.add_argument('--policy', required=True)
     parser.add_argument('--approved-ref', required=True)
+    parser.add_argument('--require-oracle-reviews', action='store_true')
     args = parser.parse_args()
     try:
-        approve(Path(args.repo_root), args.policy, args.approved_ref)
+        approve(Path(args.repo_root), args.policy, args.approved_ref,
+                require_oracle_reviews=args.require_oracle_reviews)
     except (ValueError, OSError, RuntimeError, subprocess.SubprocessError) as error:
         print('REJECT quality: ' + str(error), file=sys.stderr)
         return 1

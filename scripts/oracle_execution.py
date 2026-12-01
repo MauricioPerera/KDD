@@ -13,7 +13,10 @@ import subprocess
 import sys
 import tempfile
 
-from oracle_inventory import inventory_paths, local_file
+if __package__:
+    from .oracle_inventory import inventory_paths, local_file
+else:
+    from oracle_inventory import inventory_paths, local_file
 
 
 def declared_timeout(metadata, fallback=180):
@@ -75,25 +78,45 @@ def _invocation(metadata, root):
     return runner, names, files
 
 
-def _command(runner, names, root, temp):
+def _command(runner, names, root, temp, interpreter, *, record_ids=False):
     scripts = Path(__file__).resolve().parent
     if runner == 'python-unittest':
-        return [sys.executable, '-I', '-B', '-X', 'pycache_prefix=' + str(temp / 'cache'),
-                str(scripts / 'unittest_oracle_runner.py'), str(root), str(temp / 'result.json'), *names]
+        utf8 = ['-X', 'utf8'] if interpreter is not None else []
+        options = ['--record-ids'] if record_ids else []
+        return [interpreter or sys.executable, '-I', '-B', *utf8, '-X', 'pycache_prefix=' + str(temp / 'cache'),
+                str(scripts / 'unittest_oracle_runner.py'), str(root), str(temp / 'result.json'), *options, *names]
     node = shutil.which('node')
     if not node:
         raise ValueError('Node runtime not found')
     return [node, '--test', '--test-reporter=' + (scripts / 'node_oracle_reporter.mjs').as_uri(), *names]
 
 
-def _evidence(runner, completed, temp):
+def _node_summaries(stdout):
+    summaries = [json.loads(line) for line in stdout.splitlines() if line.strip()]
+    return {item['file']: item for item in summaries}
+
+
+def _failed_node_counts(stdout, oracle):
+    try:
+        counts = _node_summaries(stdout)[str(oracle)]['counts']
+        totals = {name: counts[name] for name in ('passed', 'failed')}
+    except (ValueError, KeyError, TypeError):
+        return None
+    if all(type(count) is int and count >= 0 for count in totals.values()):
+        return totals
+
+
+def _evidence(runner, completed, temp, *, record_ids=False):
     if runner == 'python-unittest':
         return json.loads((temp / 'result.json').read_text(encoding='utf-8'))
-    summaries = [json.loads(line) for line in completed.stdout.splitlines() if line.strip()]
-    return {'files': {item['file']: {'executed': item['counts']['passed'],
-                                   'skipped': item['counts']['skipped'] + item['counts']['todo'],
-                                   'ok': item['success']}
-                      for item in summaries}}
+    summaries = _node_summaries(completed.stdout)
+    evidence = {'files': {name: {'executed': item['counts']['passed'],
+                                 'skipped': item['counts']['skipped'] + item['counts']['todo'],
+                                 'ok': item['success']}
+                          for name, item in summaries.items()}}
+    if record_ids:
+        evidence['case_ids'] = {name: item['case_ids'] for name, item in summaries.items()}
+    return evidence
 
 
 def _verified_count(evidence, files, root):
@@ -109,31 +132,94 @@ def _verified_count(evidence, files, root):
     return total
 
 
-def execute_oracle(metadata, repo_root, timeout=180):
-    """Return fail-closed execution results and counts from managed runners."""
-    result = {'exit_code': None, 'ok': False, 'error': None,
-              'stdout': '', 'stderr': '', 'executed_tests': 0}
+def _verified_ids(evidence, files, root):
+    expected = {str((root / name).resolve()) for name in files}
+    recorded = evidence['files']
+    unexpected = sorted(recorded.keys() - expected)
+    if unexpected:
+        raise ValueError('Unexpected test case source: ' + ', '.join(unexpected))
+    case_ids = evidence.get('case_ids')
+    if not isinstance(case_ids, dict) or case_ids.keys() != expected:
+        raise ValueError('Missing or invalid oracle case IDs')
+    ids = []
+    for path, identities in case_ids.items():
+        if (not isinstance(identities, list) or len(identities) != recorded[path]['executed']
+                or any(not isinstance(value, str) or not value.strip() for value in identities)):
+            raise ValueError('Invalid oracle case IDs: ' + path)
+        ids.extend(identities)
+    if len(ids) != len(set(ids)):
+        raise ValueError('Duplicate oracle case IDs')
+    return sorted(ids)
+
+
+def _result():
+    return {'exit_code': None, 'ok': False, 'error': None,
+            'stdout': '', 'stderr': '', 'executed_tests': 0}
+
+
+def _execute(selection, root, timeout, run, result, *, record_ids=False):
+    runner, names, files, interpreter = selection
+    with tempfile.TemporaryDirectory(prefix='kdd-oracle-') as directory:
+        temp = Path(directory)
+        env = dict(os.environ)
+        env.pop('NODE_OPTIONS', None)
+        env.pop('KDD_NODE_ORACLE_RECORD_IDS', None)
+        if record_ids and runner == 'node-test':
+            env['KDD_NODE_ORACLE_RECORD_IDS'] = '1'
+        if interpreter is not None:
+            env['PYTHONUTF8'] = '1'
+        argv = _command(runner, names, root, temp, interpreter, record_ids=record_ids)
+        result['instrumented_argv'] = argv
+        completed = run(argv, cwd=root, env=env, capture_output=True, text=True,
+                        encoding='utf-8', errors='replace', timeout=timeout)
+        result.update(exit_code=completed.returncode, process_exit_code=completed.returncode,
+                      stdout=completed.stdout, stderr=completed.stderr)
+        if not completed.returncode:
+            evidence = _evidence(runner, completed, temp, record_ids=record_ids)
+            result['executed_tests'] = _verified_count(evidence, files, root)
+            if record_ids:
+                result['case_ids'] = _verified_ids(evidence, files, root)
+            result.update(ok=True, evidence=evidence)
+        elif runner == 'node-test' and len(files) == 1:
+            counts = _failed_node_counts(completed.stdout, (root / files[0]).resolve())
+            if counts is not None:
+                result['diagnostic_counts'] = counts
+    return result
+
+
+def _managed_oracle(metadata, repo_root, timeout, run, id_options):
+    record_ids, allow_node_ids = id_options
+    result = _result()
     try:
         root = Path(repo_root).resolve(strict=True)
         runner, names, files = _invocation(metadata, root)
-        with tempfile.TemporaryDirectory(prefix='kdd-oracle-') as directory:
-            temp = Path(directory)
-            env = dict(os.environ)
-            env.pop('NODE_OPTIONS', None)
-            argv = _command(runner, names, root, temp)
-            result.update(instrumented_argv=argv,
-                          runtime_version=sys.version.split()[0] if runner == 'python-unittest' else None)
-            completed = subprocess.run(argv, cwd=root,
-                                       env=env, capture_output=True, text=True,
-                                       encoding='utf-8', errors='replace', timeout=timeout)
-            result.update(exit_code=completed.returncode, stdout=completed.stdout, stderr=completed.stderr)
-            if completed.returncode:
-                return result
-            evidence = _evidence(runner, completed, temp)
-            result['executed_tests'] = _verified_count(evidence, files, root)
-            result.update(ok=True, evidence=evidence)
+        if record_ids and runner != 'python-unittest' and not allow_node_ids:
+            raise ValueError('Oracle receipts require python-unittest')
+        result['runtime_version'] = sys.version.split()[0] if runner == 'python-unittest' else None
+        return _execute((runner, names, files, None), root, timeout, run, result,
+                        record_ids=record_ids)
     except subprocess.TimeoutExpired:
         result['error'] = 'timeout'
     except (ValueError, OSError, KeyError, TypeError) as exc:
         result.update(exit_code=1, error=str(exc))
     return result
+
+
+def execute_oracle(metadata, repo_root, timeout=180, *, record_ids=False, allow_node_ids=False):
+    """Return fail-closed execution results and counts from managed runners."""
+    return _managed_oracle(metadata, repo_root, timeout, subprocess.run, (record_ids, allow_node_ids))
+
+
+def execute_acceptance_oracle(metadata, repo_root, timeout, run):
+    """Record Python or Node case IDs using the acceptance caller's executor."""
+    return _managed_oracle(metadata, repo_root, timeout, run or subprocess.run, (True, True))
+
+
+def execute_task_oracle(runner, interpreter, oracle, repo_root, timeout, run):
+    """Instrument explicit files using the caller's interpreter and process runner."""
+    root = Path(repo_root).resolve(strict=True)
+    files = [oracle] if isinstance(oracle, str) else oracle
+    for name in files:
+        if not local_file(root, name).is_file():
+            raise ValueError('Task oracle is not a regular file: ' + name)
+    return _execute((runner, files, files, interpreter), root, timeout, run, _result())

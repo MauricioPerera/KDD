@@ -13,7 +13,7 @@ budget:
   cyclomatic_max: 14
   nesting_max: 4
 tests: tests/test_workflow_syntax_ci.py
-tests_sha256: '3fc6fcd1d040809ed459f59b3e493b6cc9034221e305051f16911576f7e68148'
+tests_sha256: '006de2bcbbc876cb0daedd2bc89bd8bbec98c0722374f9bcd1e14605ea6de95c'
 touch_only: ['.github/workflows/validate.yml']
 deps_allowed: ['Python3.11', 'actionlint@1.7.12']
 forbids: ['llm']
@@ -32,9 +32,12 @@ cache RUNNER_TEMP/kdd-actionlint y ambos GITHUB_ENV/PATH; check usa el
 binario exportado y --repo-root . sin lista fija ni condicion de evento.
 
 ## Invariants
-Mantener cuatro jobs, dos matrices Ubuntu/Windows, Python3.11, Node24,
+
+El mismo check cubre el [job auxiliar post-init Windows](postinit-windows-common-deadline.md).
+Mantener los jobs base, dos matrices Ubuntu/Windows, Python3.11, Node24,
 los 19 gates, referencias explicitas y dos comandos/entornos identicos de
-suite. Sin paths filters, nuevos jobs, supresiones, permisos write, secrets,
+suite. La pareja de la [division Windows](ci-windows-board-routing.md)
+reutiliza estos pasos. Sin paths filters, supresiones, permisos write, secrets,
 continue-on-error ni modificaciones a otros workflows o protecciones.
 Fallo de instalacion o lint falla validate antes de los pasos costosos.
 
@@ -50,6 +53,9 @@ Fallo de instalacion o lint falla validate antes de los pasos costosos.
 tests/test_workflow_syntax_ci.py verifica orden/invariantes y ejecuta los
 cuerpos Python reales de los dos pasos en fixtures Git con motor oficial.
 El caso negativo contiene la regresion real de Pages en otro workflow.
+El conjunto de jobs conserva los originales y admite exclusivamente la
+pareja extra de la [division Windows](ci-windows-board-routing.md). Los
+productores de esa pareja usan los mismos pasos de lint por alias.
 
 ## Constraints
 Contratos/oraculos primero y baseline humano antes de modificar CI.

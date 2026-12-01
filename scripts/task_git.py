@@ -2,6 +2,7 @@
 from contextlib import contextmanager
 from contextvars import ContextVar
 import fnmatch
+from functools import partial
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -17,6 +18,8 @@ from validate_contracts import parse_frontmatter, validate_file
 
 
 _OBJECT_CACHE = ContextVar('kdd_git_objects', default=None)
+BOARD_ACCEPTANCE = ContextVar('kdd_board_acceptance', default=None)
+_JOURNAL_BATCH_SIZE = 32
 
 
 class _MutationContext(NamedTuple):
@@ -28,6 +31,13 @@ class _PerimeterContext(NamedTuple):
     base: str
     tip: str
     tested: str
+
+
+class _AcceptancePlan(NamedTuple):
+    identity: dict
+    policy_bytes: bytes
+    files: tuple
+    checks: frozenset
 
 
 @contextmanager
@@ -54,9 +64,10 @@ def _key(root, kind, revision, *parts):
     return (identity, kind, revision, *parts)
 
 
-def _output(root, args):
+def _output(root, args, *, run=None):
     try:
-        result = subprocess.run(['git', '--literal-pathspecs', '-C', str(root), *args],
+        execute = run or subprocess.run
+        result = execute(['git', '--literal-pathspecs', '-C', str(root), *args],
                                 capture_output=True, text=True, encoding='utf-8', timeout=30)
     except (OSError, UnicodeError, subprocess.SubprocessError) as exc:
         raise TaskError('TASK_GIT: ' + str(exc)) from exc
@@ -279,11 +290,12 @@ def _raw_object_record(output, offset, specification):
     return record, start + size + 1
 
 
-def _raw_objects(root, specifications):
+def _raw_objects(root, specifications, *, no_replace=False):
     if not specifications:
         return {}
+    options = ['--no-replace-objects'] if no_replace else []
     try:
-        result = subprocess.run(['git', '-C', str(root), 'cat-file', '--batch'],
+        result = subprocess.run(['git', *options, '-C', str(root), 'cat-file', '--batch'],
             input=('\n'.join(specifications) + '\n').encode('utf-8'),
             capture_output=True, timeout=30, check=False)
         if result.returncode:
@@ -583,17 +595,19 @@ def _metadata_record(output, offset, request):
 def _metadata_unsupported(stderr):
     first = stderr.splitlines()[0] if stderr.splitlines() else b''
     return (first.endswith(b'unknown format element: objectmode') or
+            first == b'fatal: bad cat-file format: %(objectmode)' or
             (b'unknown option' in first and b'batch-command' in first))
 
 
-def _read_metadata(root, requests):
+def _read_metadata(root, requests, *, no_replace=False):
     commands = [('contents ' if content else 'info ') + ref + ':' + name
                 for ref, name, content in requests]
+    options = ['--no-replace-objects'] if no_replace else []
     try:
-        result = subprocess.run(['git', '-C', str(root), 'cat-file',
+        result = subprocess.run(['git', *options, '-C', str(root), 'cat-file',
             '--batch-command=%(objectname) %(objecttype) %(objectsize) %(objectmode)', '--buffer'],
             input=('\n'.join(commands) + '\nflush\n').encode('utf-8'),
-            capture_output=True, timeout=30, check=False)
+            env=dict(os.environ, LC_ALL='C'), capture_output=True, timeout=30, check=False)
         if result.returncode:
             if _metadata_unsupported(result.stderr):
                 return False
@@ -703,19 +717,62 @@ def _history(root, task_id):
     path = task_path(task_id)
     if task_id not in read_tasks(root):
         raise TaskError('TASK_MISSING: ' + task_id)
-    commits = git(root, 'log', '--topo-order', '--reverse', '--format=%H', 'main', '--', path)
-    revisions = commits.splitlines()
+    revisions = _journal_revisions(root, 'main', path)
     _remember_git_commits(root, revisions)
-    result = []
-    for revision in revisions:
-        data, _ = parse_task(blob(root, revision, path), path)
-        result.append({'commit': revision, 'status': data['status'], 'reason': data['reason']})
-    return result
+    return [_journal_entry(revision, path, blob(root, revision, path)) for revision in revisions]
 
 
-def _clean_main(root, expected=None):
-    actual = Path(git(root, 'rev-parse', '--show-toplevel')).resolve()
-    if actual != root:
+def _journal_revisions(root, ref, path):
+    return git(root, 'log', '--topo-order', '--reverse', '--format=%H', ref, '--', path).splitlines()
+
+
+def _journal_entry(revision, path, content):
+    data, _ = parse_task(content, path)
+    return {'commit': revision, 'status': data['status'], 'reason': data['reason']}
+
+
+def _journal_blob(record, path):
+    if record is None or record[0] != b'blob':
+        raise TaskError('TASK_GIT: missing or invalid blob: ' + path)
+    try:
+        return record[2].decode('utf-8').replace('\r\n', '\n').replace('\r', '\n')
+    except UnicodeError as error:
+        raise TaskError('TASK_GIT: ' + str(error)) from error
+
+
+def _snapshot_journal(root, ref, path):
+    revisions = _journal_revisions(root, ref, path)
+    entries = []
+    for offset in range(0, len(revisions), _JOURNAL_BATCH_SIZE):
+        batch = revisions[offset:offset + _JOURNAL_BATCH_SIZE]
+        specifications = [revision + ':' + path for revision in batch]
+        records = _raw_objects(root, specifications)
+        entries.extend(_journal_entry(revision, path, _journal_blob(records[name], path))
+                       for revision, name in zip(batch, specifications))
+    return entries
+
+
+def snapshot(root, task_id, *, acceptance_context=False):
+    """Return a task and its journal from one observed commit of main."""
+    with object_cache():
+        revision = commit_sha(root, 'refs/heads/main' if acceptance_context else 'main')
+        nodes = _read_nodes(root, revision)
+        path = task_path(task_id)
+        if task_id not in nodes:
+            raise TaskError('TASK_MISSING: ' + task_id)
+        task = nodes[task_id][0]
+        result = {'task': task, 'journal': _snapshot_journal(root, revision, path)}
+        if acceptance_context:
+            metadata = {}
+            if task['approved_ref']:
+                text = _approved_contract_text(root, task['approved_ref'], task['contract'])
+                metadata, _ = parse_frontmatter(text)
+            result.update(observed_commit=revision, requires_acceptance='acceptance_policy' in metadata)
+        return result
+
+
+def _checked_main(root, toplevel, expected):
+    if Path(toplevel).resolve() != root:
         raise TaskError('TASK_MAIN: run mutations from the repository root on main')
     records = git(root, 'status', '--porcelain=v2', '--branch', '-z',
                   '--untracked-files=all').split('\0')
@@ -739,16 +796,46 @@ def _clean_main(root, expected=None):
     return head
 
 
+def _clean_main(root, expected=None):
+    return _checked_main(root, git(root, 'rev-parse', '--show-toplevel'), expected)
+
+
+def _initial_head(root):
+    cache = _OBJECT_CACHE.get()
+    if cache is None:
+        return _clean_main(root)
+    try:
+        toplevel, algorithm, head = _output(
+            root, ('rev-parse', '--show-toplevel', '--show-object-format',
+                   '--verify', '--end-of-options', 'HEAD^{commit}')).splitlines()
+    except (TaskError, ValueError):
+        return _clean_main(root)
+    if not Path(toplevel).is_absolute() or not valid_sha(head) or (
+            len(head) != {'sha1': 40, 'sha256': 64}.get(algorithm)):
+        return _clean_main(root)
+    _checked_main(root, toplevel.strip(), head)
+    # Publish only the typed identity that the subsequent live status confirmed.
+    cache[_key(root, 'object-format', '')] = algorithm
+    _remember_git_commits(root, (head,))
+    return head
+
+
+def git_common_directory(root):
+    directory = Path(git(root, 'rev-parse', '--git-common-dir'))
+    return (root / directory).resolve(strict=True)
+
+
 @contextmanager
 def _lock(root):
-    directory = Path(git(root, 'rev-parse', '--git-common-dir'))
-    lock = (root / directory).resolve() / 'kdd-tasks.lock'
+    lock = git_common_directory(root) / 'kdd-tasks.lock'
     try:
         descriptor = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
     except FileExistsError as exc:
         raise TaskError('TASK_LOCK: another coordinator owns the task lock') from exc
     try:
-        os.write(descriptor, str(os.getpid()).encode('ascii'))
+        attempt = BOARD_ACCEPTANCE.get()
+        marker = attempt.marker if attempt else str(os.getpid())
+        os.write(descriptor, marker.encode('ascii'))
         yield
     finally:
         os.close(descriptor)
@@ -782,6 +869,108 @@ def _require_valid_contract(root, name):
         raise TaskError('TASK_CONTRACT: ' + '; '.join(map(str, findings)))
 
 
+def _oracle_tree(root, revision, names):
+    listing = git(root, '--no-replace-objects', 'ls-tree', '-z', revision, '--', *names)
+    entries = _regular_paths(listing)
+    if set(entries) != set(names):
+        missing = sorted(set(names) - set(entries))
+        raise TaskError('TASK_PATH: missing regular Git file: ' + ', '.join(missing))
+    return entries
+
+
+def _portable_oracle_artifacts(root, revisions, names):
+    trees = {revision: _oracle_tree(root, revision, names) for revision in revisions}
+    ids = sorted({oid for tree in trees.values() for oid in tree.values()})
+    records = _raw_objects(root, ids, no_replace=True)
+    for oid, record in records.items():
+        if record is None or record[:2] != (b'blob', oid):
+            raise TaskError('TASK_GIT: invalid oracle blob: ' + oid)
+    return {revision: {name: records[oid][2] for name, oid in tree.items()}
+            for revision, tree in trees.items()}
+
+
+def _oracle_snapshots(root, revisions, paths):
+    names = tuple(dict.fromkeys(paths))
+    if not all(_cacheable_git_path(name) for name in names):
+        raise TaskError('TASK_PATH: invalid oracle inventory path')
+    if not all(valid_sha(rev) for rev in revisions):
+        return _portable_oracle_artifacts(root, revisions, names)
+    requests = [(revision, name, True) for revision in revisions for name in names]
+    records = _read_metadata(root, requests, no_replace=True)
+    if records is False:
+        return _portable_oracle_artifacts(root, revisions, names)
+    if records is None:
+        raise TaskError('TASK_PATH: missing regular Git file in the oracle inventory')
+    artifacts = {revision: {} for revision in revisions}
+    for revision, name, _, body in records:
+        artifacts[revision][name] = body
+    return artifacts
+
+
+def _oracle_artifacts(root, revision, paths):
+    return _oracle_snapshots(root, (revision,), paths)[revision]
+
+
+def _approved_contract_text(root, approved, name):
+    if not _cacheable_git_path(name):
+        raise TaskError('TASK_PATH: invalid approved contract path')
+    cache = _OBJECT_CACHE.get()
+    key = _key(root, 'legacy-approved-contract', approved, name)
+    if cache is not None and key in cache:
+        return cache[key]
+    specification = approved + ':' + name
+    record = _raw_objects(root, [specification], no_replace=True)[specification]
+    if record is None or record[0] != b'blob':
+        raise TaskError('TASK_GIT: missing or invalid approved contract: ' + name)
+    try:
+        return proof.normalized(record[2].decode('utf-8'))
+    except UnicodeError as error:
+        raise TaskError('TASK_GIT: ' + str(error)) from error
+
+
+def _oracle_binary_paths(root, revision, files):
+    from oracle_inventory import approved_binary_paths
+    return approved_binary_paths(
+        lambda *args: _output(root, ('--no-replace-objects', *args)).encode('utf-8'),
+        revision, files)
+
+
+def _different_oracle(current, approved, binary):
+    from oracle_inventory import oracle_equal
+    return next((name for name in approved
+                 if not oracle_equal(current[name], approved[name], name in binary)), None)
+
+
+def _checkout_oracles(root, expected):
+    result = {}
+    for name in expected:
+        try:
+            result[name] = safe_path(root, name).read_bytes()
+        except OSError as exc:
+            raise TaskError('TASK_PATH: required oracle inventory file unavailable: ' + name) from exc
+    return result
+
+
+def _check_inventory(root, revisions, contract_source, files):
+    approved, revision = revisions
+    contract, original = contract_source
+    artifacts = _oracle_snapshots(root, tuple(dict.fromkeys(revisions)), (contract, *files))
+    expected = artifacts[approved]
+    if proof.normalized(expected[contract].decode('utf-8')) != original:
+        raise TaskError('TASK_APPROVAL: contract differs from approved object: ' + contract)
+    binary = _oracle_binary_paths(root, approved, files)
+    different = _different_oracle(artifacts[revision], expected, binary)
+    if different:
+        raise TaskError('TASK_APPROVAL: inventory differs from approved reference: ' + different)
+    return expected, binary
+
+
+def _check_live_inventory(root, expected, binary):
+    different = _different_oracle(_checkout_oracles(root, expected), expected, binary)
+    if different:
+        raise TaskError('TASK_APPROVAL: checkout inventory differs from approval: ' + different)
+
+
 def _approved_contract_schema(root, data, metadata):
     cache = _OBJECT_CACHE.get()
     approved = data['approved_ref']
@@ -796,6 +985,9 @@ def _approved_contract_schema(root, data, metadata):
     artifacts = {metadata['target']: '',
                  data['contract']: blob(root, approved, data['contract']),
                  metadata['tests']: blob(root, approved, metadata['tests'])}
+    if 'oracle_files' in metadata:
+        for name in proof.inventory(metadata):
+            artifacts.setdefault(name, '')
     with tempfile.TemporaryDirectory(prefix='kdd-contract-schema-', dir=scratch) as directory:
         destination = Path(directory)
         for name, content in artifacts.items():
@@ -824,17 +1016,33 @@ def _require_runner(metadata, live):
         raise TaskError('TASK_RUNNER: required executable is unavailable: ' + argv[0])
 
 
+def _remember_legacy_contract(root, approved, name, contents):
+    # Only legacy contracts reuse the approved text within the existing audit
+    # context. An explicit inventory always starts with a fresh Git read.
+    cache = _OBJECT_CACHE.get()
+    if cache is not None:
+        cache[_key(root, 'legacy-approved-contract', approved, name)] = contents
+
+
 def contract_metadata(root, data, revision, *, committed_only=False):
     approved = data['approved_ref']
     _require_approved_ancestor(root, approved, revision)
-    original = blob(root, approved, data['contract'])
+    original = _approved_contract_text(root, approved, data['contract'])
     metadata, _ = parse_frontmatter(original)
     if not isinstance(metadata, dict) or metadata.get('type') != 'Task Contract':
         raise TaskError('TASK_CONTRACT: approved artifact is not a Task Contract')
     required = ('target', 'tests', 'test_command', 'tests_sha256')
     if not all(isinstance(metadata.get(k), str) and metadata[k] for k in required):
         raise TaskError('TASK_CONTRACT: approved contract has invalid oracle metadata')
+    _require_runner(metadata, not committed_only)
     _metadata_paths(root, data, metadata, revision)
+    if 'oracle_files' in metadata:
+        expected, binary = _check_inventory(root, (approved, revision),
+                                            (data['contract'], original), proof.inventory(metadata))
+        if not committed_only:
+            _check_live_inventory(root, expected, binary)
+    else:
+        _remember_legacy_contract(root, approved, data['contract'], original)
     for path in (data['contract'], metadata['tests']):
         _artifact_path(root, path, committed_only)
         if proof.normalized(blob(root, revision, path)) != proof.normalized(blob(root, approved, path)):
@@ -845,7 +1053,6 @@ def contract_metadata(root, data, revision, *, committed_only=False):
     _approved_contract_schema(root, data, metadata)
     if not committed_only:
         _live_contract(root, data, metadata)
-    _require_runner(metadata, not committed_only)
     return metadata
 
 
@@ -1058,6 +1265,8 @@ def _perimeter_check(metadata, contract, changed):
     protected = {contract}
     if metadata['tests'] != metadata['target']:
         protected.add(metadata['tests'])
+    if 'oracle_files' in metadata:
+        protected.update(proof.inventory(metadata))
     outside = sorted(path for path in changed
                      if path in protected or not any(fnmatch.fnmatch(path, p) for p in patterns))
     if outside:
@@ -1085,12 +1294,191 @@ def task_perimeter(root, task, revision, branch_tip):
             'tested_commit': revision, 'paths': list(changed)}
 
 
-def _finish_artifacts(root, task, metadata, revision):
-    names = {task['contract'], metadata['tests'], metadata['target'], task_path(task['task_id'])}
-    for name in sorted(names):
+def _compare_finish_artifacts(root, revision, names, committed=None):
+    for name in names:
         content = safe_path(root, name).read_text(encoding='utf-8')
-        if proof.normalized(content) != proof.normalized(blob(root, revision, name)):
+        expected = blob(root, revision, name) if committed is None else committed[name]
+        if proof.normalized(content) != proof.normalized(expected):
             raise TaskError('TASK_DIRTY: checkout artifact differs from tested commit: ' + name)
+
+
+def _finish_artifacts(root, task, metadata, revision):
+    artifacts = {task['contract'], metadata['tests'], task_path(task['task_id'])}
+    if 'acceptance_policy' not in metadata:
+        artifacts.add(metadata['target'])
+    names = sorted(artifacts)
+    try:
+        committed = blobs(root, revision, names)
+    except TaskError:
+        # Replay in path order so a later missing object does not mask an
+        # earlier checkout error. A transient batch failure still fails closed.
+        _compare_finish_artifacts(root, revision, names)
+        raise
+    _compare_finish_artifacts(root, revision, names, committed)
+
+
+def target_digest(root, revisions, metadata, *, check_checkout=False):
+    approved, revision = revisions
+    name = metadata['target']
+    if 'acceptance_policy' not in metadata:
+        return proof.digest(proof.normalized(blob(root, revision, name)))
+    expected = _oracle_artifacts(root, revision, (name,))
+    binary = _oracle_binary_paths(root, approved, (name,))
+    if check_checkout and _different_oracle(_checkout_oracles(root, expected), expected, binary):
+        raise TaskError('TASK_ACCEPTANCE: checkout file differs from tested commit: ' + name)
+    content = expected[name]
+    if name not in binary and b'\0' not in content:
+        content = content.replace(b'\r\n', b'\n').replace(b'\r', b'\n')
+    return proof.digest(content)
+
+
+def _acceptance_policy_paths(policy):
+    from oracle_inventory import exact_path
+    for name in ('implementation', 'pm'):
+        paths = policy[name]
+        if not isinstance(paths, list) or len(set(map(exact_path, paths))) != len(paths):
+            raise ValueError('Invalid or repeated policy path in ' + name)
+    if set(policy['implementation']) & set(policy['pm']):
+        raise ValueError('Implementation and PM paths must be disjoint')
+
+
+def _acceptance_entries(policy):
+    from oracle_inventory import exact_path
+    if (not isinstance(policy, dict) or set(policy) != {'schema_version', 'implementation', 'pm', 'contracts'}
+            or type(policy['schema_version']) is not int or policy['schema_version'] != 1):
+        raise ValueError('Invalid acceptance policy schema')
+    _acceptance_policy_paths(policy)
+    entries = {}
+    if not isinstance(policy['contracts'], list):
+        raise ValueError('Expected a list of acceptance contracts')
+    for item in policy['contracts']:
+        if not isinstance(item, dict) or set(item) != {'path', 'checks'} or not isinstance(item['checks'], list):
+            raise ValueError('Invalid acceptance contract')
+        path = exact_path(item['path'])
+        if path in entries:
+            raise ValueError('Repeated acceptance contract: ' + path)
+        entries[path] = item['checks']
+    return entries
+
+
+def _acceptance_required(data):
+    extra = data.get('acceptance_obligations', [])
+    if not isinstance(extra, list) or not all(
+            isinstance(name, str) and name.strip() and '\x00' not in name for name in extra):
+        raise ValueError('Invalid additional acceptance obligations')
+    required = proof.ACCEPTANCE_CHECKS | set(extra)
+    if required & proof.ACCEPTANCE_INTERNAL:
+        raise ValueError('Internal obligations cannot be overridden')
+    return required
+
+
+def _acceptance_obligations(path, data, checks):
+    from oracle_inventory import inventory_paths
+    inventory = inventory_paths(data, required=True)
+    names = set()
+    for check in checks:
+        if not isinstance(check, dict) or set(check) != {'obligation', 'tests', 'test_runner', 'test_command', 'timeout'}:
+            raise ValueError('Invalid obligation in ' + path)
+        name = check['obligation']
+        if not isinstance(name, str) or name in names or check['tests'] not in inventory:
+            raise ValueError('Invalid, repeated or unprotected obligation in ' + path)
+        if check['test_runner'] not in ('python-unittest', 'node-test'):
+            raise ValueError('Unsupported obligation runner in ' + path)
+        timeout = check['timeout']
+        if type(timeout) is not int or not 0 < timeout <= 3600:
+            raise ValueError('Invalid obligation timeout in ' + path)
+        names.add(name)
+    if names != _acceptance_required(data):
+        raise ValueError('Incomplete obligation inventory in ' + path)
+    return {(path, name) for name in names | {'oracle-execution'}}
+
+
+def _acceptance_scope(root, revisions, policy, entries):
+    from oracle_inventory import exact_path
+    approved, tested = revisions
+    snapshots = _oracle_snapshots(root, tuple(dict.fromkeys(revisions)), entries)
+    files, rows = set(policy['implementation']), set()
+    for path, source in snapshots[approved].items():
+        if source != snapshots[tested][path]:
+            raise ValueError('Contract differs from approval: ' + path)
+        data, _ = parse_frontmatter(source.decode('utf-8'))
+        if not isinstance(data, dict) or data.get('type') != 'Task Contract':
+            raise ValueError('Invalid acceptance contract: ' + path)
+        if data.get('test_runner') not in ('python-unittest', 'node-test'):
+            raise ValueError('Acceptance requires a managed contract runner: ' + path)
+        files.add(exact_path(data.get('target')))
+        rows.update(_acceptance_obligations(path, data, entries[path]))
+    return tuple(sorted(files)), frozenset(rows)
+
+
+def _acceptance_plan(root, task, metadata, revision):
+    """Load the checkout-independent part of task acceptance from original Git objects."""
+    from oracle_inventory import exact_path
+    name = metadata['acceptance_policy']
+    approved = task['approved_ref']
+    revisions = approved, revision
+    try:
+        path = exact_path(name)
+        snapshots = _oracle_snapshots(root, tuple(dict.fromkeys(revisions)), [path])
+        raw = snapshots[approved][path]
+        if raw != snapshots[revision][path]:
+            raise ValueError('Policy differs from approval')
+        policy = json.loads(raw.decode('utf-8'), object_pairs_hook=proof.json_object)
+        entries = _acceptance_entries(policy)
+        if task['contract'] not in entries:
+            raise ValueError('Policy must include ' + task['contract'])
+        files, rows = _acceptance_scope(root, revisions, policy, entries)
+    except (TaskError, OSError, ValueError, TypeError, KeyError) as error:
+        raise TaskError('TASK_ACCEPTANCE: {}: {}'.format(name, error)) from error
+    identity = {'policy': path, 'policy_sha256': proof.digest(raw), 'approved_ref': approved,
+                'tested_commit': revision}
+    return _AcceptancePlan(identity, raw, files, rows)
+
+
+def _acceptance_snapshot(root, plan):
+    path = plan.identity['policy']
+    if proof.normalized(safe_path(root, path).read_text(encoding='utf-8')) != proof.normalized(
+            plan.policy_bytes.decode('utf-8')):
+        raise TaskError('TASK_ACCEPTANCE: checkout policy differs from approval: ' + path)
+    expected = _oracle_artifacts(root, plan.identity['tested_commit'], plan.files)
+    binary = _oracle_binary_paths(root, plan.identity['approved_ref'], plan.files)
+    current = _checkout_oracles(root, expected)
+    changed = _different_oracle(current, expected, binary)
+    if changed:
+        raise TaskError('TASK_ACCEPTANCE: checkout file differs from tested commit: ' + changed)
+    return {name: proof.digest(raw) for name, raw in current.items()}
+
+
+def _acceptance_failure(result):
+    if result.get('error'):
+        return result['error']
+    for contract in result['contracts']:
+        for row in contract['obligations']:
+            if row['status'] == 'FAIL':
+                detail = row['evidence'][-1]
+                reason = detail.get('error') or 'oracle exited with code ' + str(detail.get('exit_code'))
+                return ' / '.join((contract['path'], row['obligation'], reason))
+    return 'acceptance did not complete'
+
+
+def _finish_acceptance(root, task, metadata, plan):
+    from verify_acceptance import _verify_acceptance
+    snapshot = _acceptance_snapshot(root, plan)
+    identity = plan.identity
+    attempt = BOARD_ACCEPTANCE.get()
+    if attempt and attempt.approved_ref != identity['approved_ref']:
+        raise TaskError('TASK_RACE: the approved reference changed during dispatch')
+    execute = attempt.execute if attempt else proof.subprocess.run
+    run = partial(execute, stdin=proof.subprocess.DEVNULL)
+    result = _verify_acceptance(root, identity['policy'], identity['approved_ref'], run)
+    if result['state'] != 'acceptance_approved' or result['ok'] is not True:
+        raise TaskError('TASK_ACCEPTANCE: ' + _acceptance_failure(result))
+    if (result['approved_ref'] != identity['approved_ref'] or result['policy_sha256'] != identity['policy_sha256']
+            or result['implementation_hashes'] != snapshot or _acceptance_snapshot(root, plan) != snapshot):
+        raise TaskError('TASK_ACCEPTANCE: policy or tested checkout changed during acceptance')
+    report = proof.acceptance_receipt(metadata, root, result, identity, task['contract'])
+    proof.check_acceptance_receipt(report, identity, plan.checks, task['contract'])
+    return report
 
 
 def _finish(root, task, options, head):
@@ -1108,16 +1496,25 @@ def _finish(root, task, options, head):
     metadata = contract_metadata(root, task, head)
     perimeter = task_perimeter(root, task, head, tip)
     _finish_artifacts(root, task, metadata, head)
-    report = proof.execute(metadata, root, options.get('timeout', 120))
+    if 'acceptance_policy' in metadata:
+        if not options.get('verify_acceptance'):
+            raise TaskError('TASK_ACCEPTANCE: finish this task with --verify-acceptance')
+        plan = _acceptance_plan(root, task, metadata, head)
+        report = _finish_acceptance(root, task, metadata, plan)
+    else:
+        if options.get('verify_acceptance'):
+            raise TaskError('TASK_ACCEPTANCE: approved contract does not declare acceptance_policy')
+        report = proof.execute(metadata, root, options.get('timeout', 120))
     _clean_main(root, head)
     if commit_sha(root, task['branch']) != tip:
         raise TaskError('TASK_RACE: implementation tip changed during verification')
     contract_metadata(root, task, head)
     _finish_artifacts(root, task, metadata, head)
-    report.update(schema_version=1, task_id=task['task_id'], tested_commit=head,
+    report.update(task_id=task['task_id'], tested_commit=head,
                   branch_tip=tip, approved_ref=task['approved_ref'], perimeter=perimeter,
                   contract_sha256=proof.digest(proof.normalized(blob(root, head, task['contract']))),
-                  target_sha256=proof.digest(proof.normalized(blob(root, head, metadata['target']))),
+                  target_sha256=target_digest(root, (task['approved_ref'], head), metadata,
+                                              check_checkout=True),
                   oracle_sha256=proof.digest(proof.normalized(blob(root, head, metadata['tests']))))
     content = json.dumps(report, ensure_ascii=True, sort_keys=True, indent=2) + '\n'
     task.update(verified_ref=head, evidence=evidence,
@@ -1127,7 +1524,13 @@ def _finish(root, task, options, head):
 
 def _prepare(root, operation, task_id, options):
     from validate_tasks import validate_snapshot
-    head = _clean_main(root)
+    head = _initial_head(root) if operation in ('ready', 'finish') else _clean_main(root)
+    expected_head = options.get('expected_head')
+    if operation == 'finish' and expected_head is not None:
+        if not valid_sha(expected_head) or not options.get('verify_acceptance'):
+            raise TaskError('TASK_INPUT: --expected-head requires a full SHA and --verify-acceptance')
+        if expected_head != head:
+            raise TaskError('TASK_RACE: main differs from --expected-head')
     findings = validate_snapshot(root, head)
     if findings:
         raise TaskError('; '.join(findings))
@@ -1180,6 +1583,9 @@ def _publish(root, head, changes, publication):
     created = False
     try:
         _clean_main(root, head)
+        attempt = BOARD_ACCEPTANCE.get()
+        if attempt:
+            attempt.before_publish()
         if branch:
             git(root, 'branch', branch, head)
             created = True
@@ -1187,8 +1593,9 @@ def _publish(root, head, changes, publication):
             path = safe_path(root, name)
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(content)
-        git(root, 'add', '--', *changes)
-        git(root, 'commit', '-m', message, '--only', '--', *changes)
+        write_git = attempt.write_git if attempt else git
+        write_git(root, 'add', '--', *changes)
+        write_git(root, 'commit', '-m', message, '--only', '--', *changes)
         return commit_sha(root, 'HEAD')
     except BaseException:
         if commit_sha(root, 'HEAD') == head:

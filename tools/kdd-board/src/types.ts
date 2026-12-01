@@ -35,13 +35,14 @@ export interface TaskTestReport {
   passedTests: number;
   failedTests: number;
   verifiedOracle?: boolean;
-  oracleRunner?: 'python-unittest-recorder-v1';
+  oracleRunner?: 'python-unittest-recorder-v1' | 'node-test-reporter-v1';
   output: string;
   reportPath?: string;
   command?: string;
   cwd?: string;
   contractId?: string;
   evidence?: Record<string, string>;
+  evidenceFiles?: string[];
 }
 
 export interface TaskMetrics {

@@ -8,15 +8,14 @@ import fnmatch
 import hashlib
 import json
 from pathlib import Path
-import re
 import subprocess
 import sys
 
-from oracle_execution import declared_timeout, execute_oracle
+from oracle_execution import declared_timeout, execute_acceptance_oracle
 from oracle_inventory import approved_binary_paths, inventory_paths, local_file
 from validate_contracts import parse_frontmatter, validate_file
 from validation_runtime import prepare_runtime
-from verify_quality import git, integrity, safe_path, strings, unique_object
+from verify_quality import approved_commit, git, integrity, safe_path, strings, unique_object
 
 
 REQUIRED = ('signature', 'dependencies', 'budget', 'forbids', 'invariants')
@@ -85,13 +84,11 @@ def _obligations(data, item):
 
 
 def _load(root, policy_path, reference):
-    if not isinstance(reference, str) or not re.fullmatch(r'[0-9a-fA-F]{40}|[0-9a-fA-F]{64}', reference):
-        raise ValueError('An explicitly approved full commit SHA is required')
     actual = Path(git(root, 'rev-parse', '--show-toplevel').decode().strip()).resolve()
     if actual != root:
         raise ValueError('repo-root must be the Git root')
     safe_path(root, policy_path)
-    commit = git(root, 'rev-parse', '--verify', '--end-of-options', reference + '^{commit}').decode().strip()
+    commit = approved_commit(root, reference.lower() if isinstance(reference, str) else reference)
     raw = git(root, 'show', commit + ':' + policy_path)
     policy = _policy(root, json.loads(raw, object_pairs_hook=unique_object))
     protected = {policy_path: raw}
@@ -145,28 +142,38 @@ def _matrix(item, data, protected, snapshot):
             'obligations': [{'obligation': name, 'status': 'NOT_RUN', 'evidence': []} for name in required]}
 
 
-def _run(row, metadata, root, timeout, recheck):
+def _run(row, metadata, root, timeout, recheck, run):
     row['status'] = 'FAIL'
+    inventory = None
     for iteration in (1, 2):
-        outcome = execute_oracle(metadata, root, timeout)
-        row['evidence'].append({'iteration': iteration, 'command': metadata['test_command'],
-                                'runner': metadata['test_runner'], 'exit_code': outcome['exit_code'],
-                                'executed_tests': outcome['executed_tests'], 'error': outcome['error'],
-                                'stdout': outcome['stdout'], 'stderr': outcome['stderr'],
-                                'runner_evidence': outcome.get('evidence'),
-                                'instrumented_argv': outcome.get('instrumented_argv'),
-                                'runtime_version': outcome.get('runtime_version'),
-                                'output_sha256': _hash((outcome['stdout'] + outcome['stderr']).encode())})
+        outcome = execute_acceptance_oracle(metadata, root, timeout, run)
+        receipt = {'iteration': iteration, 'command': metadata['test_command'],
+                   'runner': metadata['test_runner'], 'exit_code': outcome['exit_code'],
+                   'executed_tests': outcome['executed_tests'], 'error': outcome['error'],
+                   'stdout': outcome['stdout'], 'stderr': outcome['stderr'],
+                   'runner_evidence': outcome.get('evidence'), 'case_ids': outcome.get('case_ids'),
+                   'instrumented_argv': outcome.get('instrumented_argv'),
+                   'runtime_version': outcome.get('runtime_version'),
+                   'output_sha256': _hash((outcome['stdout'] + outcome['stderr']).encode())}
+        row['evidence'].append(receipt)
         recheck()
         if not outcome['ok']:
-            row['status'] = 'FAIL'
             return False
+        cases = {path: sorted(ids) for path, ids in outcome['evidence']['case_ids'].items()}
+        if inventory is not None and cases != inventory:
+            receipt['error'] = 'Oracle case inventory changed between passes'
+            return False
+        inventory = cases
     row['status'] = 'PASS'
     return True
 
 
 def verify_acceptance(repo_root, policy_path, approved_ref):
     """Verify an approved policy; failure always returns an unapproved matrix."""
+    return _verify_acceptance(repo_root, policy_path, approved_ref, None)
+
+
+def _verify_acceptance(repo_root, policy_path, approved_ref, run):
     result = {'schema_version': 1, 'ok': False, 'state': 'structure_invalid', 'contracts': []}
     try:
         root = Path(repo_root).resolve(strict=True)
@@ -195,7 +202,7 @@ def verify_acceptance(repo_root, policy_path, approved_ref):
                                                                'error': 'Required obligation has no approved check'}])
                 result['error'] = 'Missing required obligations: ' + ', '.join(sorted(missing))
                 return result
-            if not _run(rows['oracle-execution'], data, root, declared_timeout(data), recheck):
+            if not _run(rows['oracle-execution'], data, root, declared_timeout(data), recheck, run):
                 return result
         result['state'] = 'tests_approved'
         for matrix, (_, data, checks) in zip(result['contracts'], contracts):
@@ -203,7 +210,7 @@ def verify_acceptance(repo_root, policy_path, approved_ref):
             for name in sorted(checks):
                 check = checks[name]
                 metadata = dict(check, oracle_files=inventory_paths(data, required=True))
-                if not _run(rows[name], metadata, root, check['timeout'], recheck):
+                if not _run(rows[name], metadata, root, check['timeout'], recheck, run):
                     return result
         recheck()
         result.update(ok=True, state='acceptance_approved')

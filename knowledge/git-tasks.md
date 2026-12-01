@@ -54,10 +54,54 @@ python scripts/validate_tasks.py
 python scripts/validate_tasks.py --base-ref SHA_INICIAL --head-ref main
 ```
 
-finish usa el HEAD limpio actual como revision probada, ejecuta el oraculo
-aprobado y crea un commit posterior de cierre. No acepta un PASS escrito a
-mano. Los errores de pruebas no cambian el estado ni generan un cierre.
+finish usa el HEAD limpio actual como revision probada, ejecuta los oraculos
+aprobados y crea un commit posterior de cierre. El recibo v2 registra una
+fila por archivo seleccionado con el conteo del runner instrumentado.
+Un archivo seleccionado sin casos, una omision o un error impiden el cierre.
+Los recibos v1 de un archivo conservan su lectura historica.
 Las consultas leen blobs de main, incluso ejecutadas desde task/TASK-001.
+
+### Cerrar con una política de aceptación
+
+Para exigir la [matriz de aceptación](acceptance.md), declarar
+`acceptance_policy: acceptance.json` en el contrato de la tarea. El SHA
+aprobado debe contener esa política e incluir el propio contrato en la
+matriz. Tras integrar la rama, ejecutar:
+
+```text
+python scripts/tasks.py finish TASK-001 --verify-acceptance
+```
+
+Cada obligación ejecutable pasa dos veces sobre el mismo commit, con el
+mismo inventario de casos y el timeout de su comando. El recibo v2 conserva
+el resultado de la segunda pasada del oráculo principal y añade las huellas
+de la política, los resultados y los inventarios por obligación. Un fallo
+conserva la tarea en curso. Board consulta el resumen del recibo después del
+cierre por CLI. [Contrato de cierre](contracts/task-finish-acceptance.md)
+
+### Seleccionar varios oraculos
+
+El contrato incluye el archivo primario en `tests` y en el comando una sola
+vez. Declara el runner y el inventario completo, incluidos los auxiliares
+necesarios para ejecutar las pruebas. El sello `tests_sha256` sigue
+correspondiendo al archivo primario.
+
+```yaml
+tests: tests/test_price.py
+test_runner: python-unittest
+test_command: 'python -m unittest tests/test_price.py tests.test_rounding'
+oracle_files: ['tests/test_price.py', 'tests/test_rounding.py', 'tests/__init__.py']
+```
+
+Para Node, usar `test_runner: node-test` y `node --test` con los archivos
+explicitos. El inventario completo queda ligado a la aprobacion de la tarea.
+Solo los archivos seleccionados aportan filas al recibo.
+
+Si la politica de calidad verifica evidencia generada de esa tarea, proteger
+tambien todos los auxiliares inventariados y `scripts/oracle_inventory.py`.
+La referencia de calidad debe contener los validadores actualizados y los
+mismos artefactos aprobados que acreditaron el cierre. Ver
+[calidad multiarchivo](contracts/quality-git-task-multi-oracle.md).
 
 ## Operacion y limites
 
@@ -76,8 +120,9 @@ rutas POSIX y no es compatible con todas las verificaciones existentes.
 El control de transiciones es un paso adicional, opt-in para proyectos
 adoptantes; no cambia el conjunto fijo de 19 gates del despachador.
 
-El runner de finish tiene un limite de 120 segundos y falla sin cerrar si
-se agota. Para la suite completa de infraestructura de esta plantilla, CI
+El oráculo del cierre sin política de aceptación tiene un límite de 120
+segundos y falla sin cerrar si se agota. Para la suite completa de
+infraestructura de esta plantilla, CI
 usa `validate_test_commands.py knowledge/contracts . --timeout 600`: el
 contrato init-project ejecuta ademas una suite completa tras inicializar
 una copia y puede superar el timeout predeterminado de 180 segundos en Windows.
@@ -86,6 +131,8 @@ una copia y puede superar el timeout predeterminado de 180 segundos en Windows.
 
 - [Modelo puro](contracts/task-model.md).
 - [Diario y evidencia](contracts/task-journal.md).
+- [Oraculos instrumentados y recibo v2](contracts/task-oracle-execution-proof.md).
+- [Cierre con oraculos multiarchivo](contracts/git-task-multi-oracle.md).
 - [Validador de historial](contracts/task-validation.md).
 - [Publicacion mediante merge](contracts/task-publication.md).
 - [CLI](contracts/task-cli.md).

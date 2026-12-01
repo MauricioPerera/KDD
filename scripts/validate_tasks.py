@@ -31,15 +31,43 @@ def _dependencies(tasks):
     return errors
 
 
+def _oracle_count(result):
+    if not isinstance(result, dict) or set(result) != {'executed', 'skipped', 'ok'}:
+        return 0
+    if result['ok'] is not True or type(result['skipped']) is not int or result['skipped'] != 0:
+        return 0
+    count = result['executed']
+    return count if type(count) is int and count > 0 else 0
+
+
+def _instrumented_count(report, files):
+    rows = report.get('oracle_results')
+    if not isinstance(rows, dict) or set(rows) != set(files):
+        return 0
+    counts = [_oracle_count(rows[name]) for name in files]
+    return sum(counts) if all(counts) else 0
+
+
+def _receipt_count(report, runner, files):
+    if report['schema_version'] == 2:
+        return _instrumented_count(report, files)
+    if len(files) == 1:
+        return proof.passed_tests(runner, report['stdout'], report['stderr'])
+    return 0
+
+
 def _proof_output(report, metadata):
-    _, runner = proof.invocation(metadata)
+    _, runner, files = proof.selection(metadata)
+    version = report.get('schema_version')
+    if type(version) is not int or version not in (1, 2):
+        return ['TASK_EVIDENCE: unsupported receipt schema version']
     valid = (report.get('runner') == runner and type(report.get('exit_code')) is int
              and report['exit_code'] == 0 and type(report.get('passed_tests')) is int)
     if not valid or not all(isinstance(report.get(k), str) for k in ('stdout', 'stderr')):
         return ['TASK_EVIDENCE: invalid runner result']
-    expected = proof.passed_tests(runner, report['stdout'], report['stderr'])
+    expected = _receipt_count(report, runner, files)
     if expected < 1 or report['passed_tests'] != expected:
-        return ['TASK_EVIDENCE: missing recognized passing tests']
+        return ['TASK_EVIDENCE: missing or inconsistent passing oracle cases']
     if report.get('output_sha256') != proof.digest(report['stdout'] + report['stderr']):
         return ['TASK_EVIDENCE: output digest mismatch']
     return []
@@ -55,11 +83,12 @@ def _proof_refs(root, task, report):
 
 
 def _proof_fields(root, task, report, metadata):
-    expected = {'schema_version': 1, 'task_id': task['task_id'],
+    expected = {'task_id': task['task_id'],
                 'tested_commit': task['verified_ref'], 'approved_ref': task['approved_ref'],
                 'command': metadata['test_command']}
-    for field, path in [('contract_sha256', task['contract']),
-                        ('target_sha256', metadata['target']), ('oracle_sha256', metadata['tests'])]:
+    revisions = task['approved_ref'], task['verified_ref']
+    expected['target_sha256'] = journal.target_digest(root, revisions, metadata)
+    for field, path in [('contract_sha256', task['contract']), ('oracle_sha256', metadata['tests'])]:
         expected[field] = proof.digest(proof.normalized(journal.blob(root, task['verified_ref'], path)))
     return ['TASK_EVIDENCE: mismatch in ' + k for k, v in expected.items() if report.get(k) != v]
 
@@ -76,14 +105,18 @@ def _evidence(root, ref, task, metadata):
     content = journal.blob(root, ref, task['evidence'])
     if proof.digest(content) != task['evidence_sha256']:
         return ['TASK_EVIDENCE: artifact digest mismatch']
-    report = json.loads(content)
+    report = json.loads(content, object_pairs_hook=proof.json_object)
     if not isinstance(report, dict):
         return ['TASK_EVIDENCE: expected an object']
     if not journal.ancestor(root, task['verified_ref'], journal.commit_sha(root, ref)):
         return ['TASK_EVIDENCE: tested commit is not an ancestor']
     findings = (_proof_fields(root, task, report, metadata) + _proof_refs(root, task, report)
                 + _proof_output(report, metadata))
-    return findings or _proof_perimeter(root, task, report)
+    findings = findings or _proof_perimeter(root, task, report)
+    if not findings and 'acceptance_policy' in metadata:
+        plan = journal._acceptance_plan(root, task, metadata, task['verified_ref'])
+        proof.check_acceptance_receipt(report, plan.identity, plan.checks, task['contract'])
+    return findings
 
 
 _snapshot_observation = ContextVar('task_snapshot_observation', default=None)
