@@ -36,7 +36,26 @@ async function stop(child: ChildProcess) {
   await stopped;
 }
 
-async function project(t: TestContext, behavior = 'valid') {
+function standardVenv(area: string, env: NodeJS.ProcessEnv) {
+  const prefix = path.join(area, 'runtime');
+  execFileSync(python, ['-B','-m','venv','--without-pip',prefix], {env, timeout:45000});
+  const executable = path.join(prefix, process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
+  const purelib = execFileSync(executable, ['-B','-c','import sysconfig; print(sysconfig.get_path("purelib"))'],
+    {env, encoding:'utf8', timeout:12000}).trim();
+  const marker = path.join(area,'worker-interpreter.json');
+  const observer = [
+    'import json, os, sys',
+    'from pathlib import Path',
+    'if "work" in sys.argv and Path(sys.argv[0]).name == "board_agent_assignment.py":',
+    '    data = {"pid": os.getpid(), "prefix": sys.prefix}',
+    '    Path(' + JSON.stringify(marker) + ').write_text(json.dumps(data), encoding="utf-8")',
+    '',
+  ].join('\n');
+  fs.writeFileSync(path.join(purelib,'sitecustomize.py'),observer);
+  return {executable, prefix, marker};
+}
+
+async function project(t: TestContext, behavior = 'valid', useVenv = false) {
   const area = fs.realpathSync(tempOutsideGit('kdd-board-ephemeral-'));
   const root = path.join(area, 'project');
   const token = randomBytes(24).toString('hex');
@@ -55,6 +74,8 @@ async function project(t: TestContext, behavior = 'valid') {
     GIT_CONFIG_NOSYSTEM:'1', GIT_NO_REPLACE_OBJECTS:'1', PYTHONUTF8:'1', PYTHONDONTWRITEBYTECODE:'1',
     KDD_PYTHON:python, KDD_PROJECT_DIR:root, KDD_BOARD_TOKEN:token, KDD_BOARD_FINISH_PROBES:area,
     KDD_BOARD_AGENT_ARGV:JSON.stringify([process.execPath, worker, 'agent', area, behavior])});
+  const runtime = useVenv ? standardVenv(area,env) : null;
+  if (runtime) env.KDD_PYTHON = runtime.executable;
   delete env.NODE_TEST_CONTEXT;
   const {approved_ref, contract} = JSON.parse(execFileSync(python, ['-B', prepare, root],
     {env, encoding:'utf8', timeout:45000}));
@@ -90,7 +111,7 @@ async function project(t: TestContext, behavior = 'valid') {
     }
     return {request, stop:() => stop(child)};
   }
-  return {area, root, git, head, tip, ready, open, approved_ref, contract,
+  return {area, root, git, head, tip, ready, open, approved_ref, contract, runtime,
     agentRuns:() => lines('agent.jsonl'), oracleRuns:() => lines('runs.jsonl')};
 }
 
@@ -138,6 +159,57 @@ test('Board accepts the recorded approval only and the client cannot add an exec
   assert.equal(p.git('for-each-ref','refs/heads/task/TASK-001'), '');
   assert.equal(p.head(), p.ready);
   assert.equal(p.agentRuns().length, 0);
+});
+
+test('a standard Python venv preserves the worker identity across a Board restart', async t => {
+  const p = await project(t,'held',true);
+  const runtime = p.runtime;
+  assert.ok(runtime);
+  const first = await p.open();
+  const payload = {approved_ref:p.approved_ref};
+  const started = began(await first.request(assignment,'POST',payload),p.approved_ref);
+  const before = p.head();
+  await waitFor(async () => {
+    const reply = await first.request(assignment);
+    assert.equal(reply.data?.state,'working',JSON.stringify(reply));
+    return p.agentRuns();
+  }, runs => runs.length === 1, 'venv agent subprocess');
+  const observed = JSON.parse(fs.readFileSync(runtime.marker,'utf8'));
+  const common = p.git('rev-parse','--path-format=absolute','--git-common-dir');
+  const file = path.join(common,'kdd-board-assignments','TASK-001.json');
+  const original = fs.readFileSync(file,'utf8');
+  const record = JSON.parse(original);
+  const [host,pid,birth] = JSON.parse(record.owner);
+  assert.equal(pid,observed.pid);
+  assert.equal(fs.realpathSync(observed.prefix),fs.realpathSync(runtime.prefix));
+  assert.equal(record.assignment_id,started.assignment_id);
+  const differentBirth = birth.replace(/\d+$/, (digits: string) => String(BigInt(digits) + 1n));
+  assert.notEqual(differentBirth,birth);
+  const stale = JSON.stringify({...record, owner:JSON.stringify([host,pid,differentBirth])});
+  // The fixture keeps the real worker alive until the release file is written.
+  fs.writeFileSync(file,stale);
+  try {
+    const rejected = await first.request(assignment);
+    assert.equal(rejected.http,200);
+    assert.equal(rejected.data.state,'failed');
+    assert.equal(rejected.data.error_code,'TASK_AGENT_INTERRUPTED');
+    assert.equal(fs.readFileSync(file,'utf8'),stale);
+  } finally {
+    fs.writeFileSync(file,original);
+  }
+  await first.stop();
+  const reopened = await p.open();
+  const retry = began(await reopened.request(assignment,'POST',payload),p.approved_ref);
+  assert.equal(retry.assignment_id,started.assignment_id);
+  assert.equal(p.agentRuns().length,1);
+  fs.writeFileSync(path.join(p.area,'release-agent'),'');
+  await waitFor(() => JSON.parse(fs.readFileSync(file,'utf8')).state, state => state === 'proposed', 'persisted venv proposal');
+  const proposed = await proposal(reopened);
+  assert.equal(proposed.assignment_id,started.assignment_id);
+  assert.equal(p.tip(),proposed.proposed_commit);
+  assert.equal(p.head(),before);
+  assert.equal(p.agentRuns().length,1);
+  assert.equal(p.oracleRuns().length,0);
 });
 
 test('a fresh agent proposal and the same human confirmation survive restarts and close only once', async t => {
