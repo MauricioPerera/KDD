@@ -361,10 +361,15 @@ def _new_record(root, path, task_id, approved):
 def _dispatch(root, path, record):
     options = ({'creationflags': subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP}
                if os.name == 'nt' else {'start_new_session': True})
+    executable = sys.executable
+    if os.name == 'nt' and sys.prefix != sys.base_prefix:
+        # Bypass the venv launcher so the returned PID belongs to the worker.
+        executable = sys._base_executable
+        options['env'] = dict(os.environ, __PYVENV_LAUNCHER__=sys.executable)
     try:
         log = journal.safe_path(path.parent, path.stem + '-worker.log')
         with log.open('xb') as stream:
-            worker = subprocess.Popen([sys.executable, '-B', str(Path(__file__).resolve()), '--repo-root',
+            worker = subprocess.Popen([executable, '-B', str(Path(__file__).resolve()), '--repo-root',
                                        str(root), 'work', record['task_id'], record['assignment_id']],
                                       cwd=root, stdin=subprocess.DEVNULL, stdout=stream,
                                       stderr=subprocess.STDOUT, **options)
