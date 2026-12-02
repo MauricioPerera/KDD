@@ -8,6 +8,7 @@ const execute = promisify(execFile);
 const cli = fileURLToPath(new URL('../../../scripts/tasks.py', import.meta.url));
 const reviewCli = fileURLToPath(new URL('../../../scripts/board_review_handoff.py', import.meta.url));
 const evidenceCli = fileURLToPath(new URL('../../../scripts/board_test_evidence.py', import.meta.url));
+const assignmentCli = fileURLToPath(new URL('../../../scripts/board_agent_assignment.py', import.meta.url));
 export const transitions: Record<string, Record<string, string>> = {
   backlog: {ready:'ready'}, ready: {in_progress:'start'},
   in_progress: {needs_human_input:'block', done:'finish'}, needs_human_input: {ready:'resume'}, done: {},
@@ -15,7 +16,7 @@ export const transitions: Record<string, Record<string, string>> = {
 export type GitTask = Record<string, any> & {id:string; task_id:string; status:string; sourceRef:'main'};
 export type JournalEntry = {commit:string; status:string; reason:string};
 type Mutation = {commit:string; task:GitTask};
-type CommandMode = 'operation' | 'snapshot' | 'acceptance';
+type CommandMode = 'operation' | 'snapshot' | 'acceptance' | 'assignment';
 export type AcceptanceAttempt = {
   task_id: string;
   run_id: string;
@@ -94,6 +95,7 @@ const coordinatorReasons:Record<string,string>={
   TASK_PERIMETER:'implementation exceeds the approved scope',
   TASK_INTEGRATION:'integrate the preserved implementation first',TASK_TRANSITION:'transition is not permitted',
   TASK_ID:'expected TASK-NNN',TASK_EXISTS:'task already exists',TASK_RUNNER:'unsupported oracle runner',
+  TASK_AGENT_CONFIG:'configure an absolute local agent executable and a separate workspace',
   TASK_ORACLE:'oracle seal is invalid',TASK_PATH:'invalid task path',TASK_OPERATION:'unknown task operation',
 };
 
@@ -149,7 +151,7 @@ export class GitTaskStore {
     const env: NodeJS.ProcessEnv = {...process.env,PYTHONUTF8:'1',PYTHONDONTWRITEBYTECODE:'1'};
     delete env.NODE_TEST_CONTEXT;
     delete env.KDD_BOARD_TOKEN;
-    const timeout = {operation: 180_000, snapshot: 360_000, acceptance: 0}[mode];
+    const timeout = {operation: 180_000, snapshot: 360_000, acceptance: 0, assignment: 180_000}[mode];
     try {
       const {stdout} = await execute(binary,args,{cwd:this.root,encoding:'utf8',
         timeout,maxBuffer:(mode === 'snapshot' ? 16 : 8)*1024*1024,windowsHide:true,env});
@@ -157,9 +159,10 @@ export class GitTaskStore {
     } catch (error: any) {
       const message = String(error.stderr || error.message || 'Coordinator failed').trim();
       const code = message.match(/\bTASK_[A-Z_]+(?=:)/)?.[0] || (binary === 'git' ? 'TASK_GIT' : 'TASK_UNAVAILABLE');
-      const status = code === 'TASK_MISSING' ? 404 : binary === 'git' || /TASK_(MAIN|DIRTY|LOCK|RACE|BRANCH|EVIDENCE|APPROVAL|CONTRACT|DEPENDENCIES|GIT|TESTS|INTEGRATION|PERIMETER)/.test(code) ? 409 : 400;
-      const reason = mode === 'acceptance' && code === 'TASK_ACCEPTANCE'
-        ? 'acceptance verification failed' : coordinatorReasons[code];
+      const conflict = binary === 'git' || /TASK_(MAIN|DIRTY|LOCK|RACE|BRANCH|EVIDENCE|APPROVAL|CONTRACT|DEPENDENCIES|GIT|TESTS|INTEGRATION|PERIMETER)/.test(code);
+      const status = code === 'TASK_MISSING' ? 404 : code === 'TASK_AGENT_CONFIG' ? 503 : conflict ? 409 : 400;
+      const reason = ['acceptance','assignment'].includes(mode) && code === 'TASK_ACCEPTANCE'
+        ? (mode === 'acceptance' ? 'acceptance verification failed' : 'task assignment requires an approved acceptance policy') : coordinatorReasons[code];
       if (error.killed || typeof error.code !== 'number' || !reason) {
         throw new BoardGitError('Git coordinator unavailable',503,'TASK_UNAVAILABLE');
       }
@@ -248,6 +251,11 @@ export class GitTaskStore {
         !published || published !== current) throw invalid();
     return {tested_commit:task.verified_ref, approved_ref:task.approved_ref,
       closed_commit:closed, receipt_sha256:artifact.sha256};
+  }
+
+  async agentAssignment(action: 'status' | 'submit' | 'integrate', id: string, ...values: string[]): Promise<unknown> {
+    const args = [assignmentCli,'--repo-root',this.root,action,identifier(id),...values];
+    return JSON.parse(await this.command(args,undefined,'assignment'));
   }
 
   async submitAcceptance(id: string, testedCommit: string, retry?: boolean): Promise<AcceptanceDispatch> {
