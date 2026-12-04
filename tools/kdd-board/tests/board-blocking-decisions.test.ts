@@ -65,7 +65,7 @@ function crashOnDurableAnswer(area:string, state:string, env:NodeJS.ProcessEnv) 
     'from pathlib import Path',
     'if Path(sys.argv[0]).name == "board_agent_assignment.py" and "answer" in sys.argv:',
     '    original = os.replace',
-    '    file = Path(' + JSON.stringify(state) + ')',
+    '    file = Path(' + JSON.stringify(state) + ').resolve()',
     '    marker = Path(' + JSON.stringify(path.join(area,'answer-persisted')) + ')',
     '    def has_answer(value):',
     '        if not isinstance(value, dict):',
@@ -74,7 +74,7 @@ function crashOnDurableAnswer(area:string, state:string, env:NodeJS.ProcessEnv) 
       ' or any(has_answer(item) for item in value.values()))',
     '    def cut(source, target, *args, **kwargs):',
     '        original(source, target, *args, **kwargs)',
-    '        if Path(target) == file and has_answer(json.loads(file.read_bytes())):',
+    '        if Path(target).resolve() == file and has_answer(json.loads(file.read_bytes())):',
     '            marker.write_text(str(os.getpid()), encoding="ascii")',
     '            os._exit(89)',
     '    os.replace = cut',
@@ -509,7 +509,7 @@ test('one clarification cannot be turned into another approval or another questi
   assert.deepEqual(p.refs(),refs);
 });
 
-function boardView(board:Board) {
+function boardView(board:Board, script:string) {
   const nodes = new Map<string,any>();
   function node(id:string) {
     if (!nodes.has(id)) nodes.set(id,{
@@ -524,7 +524,7 @@ function boardView(board:Board) {
     document:{getElementById:node,activeElement:null,querySelectorAll:()=>[]},console,URLSearchParams,Headers,
   });
   context.window = context;
-  vm.runInContext(fs.readFileSync(new URL('../public/git-board.js',import.meta.url),'utf8'),context);
+  vm.runInContext(script,context);
   async function api(route:string, options?:{method?:string;body?:string}) {
     const reply = await board.request(route, options?.method, options?.body ? JSON.parse(options.body) : undefined);
     if (reply.http >= 400) throw new Error(JSON.stringify(reply));
@@ -541,7 +541,10 @@ test('Board renders the question as text and resumes only from the separate answ
   assert.equal(page.http,200);
   assert.match(page.data,/id="git-board-pending-decisions"/);
   assert.match(page.data,/id="git-board-pending-decisions-list"/);
-  const render = boardView(board);
+  assert.match(page.data,/<script\b[^>]*\bsrc=["'](?:\.\/|\/)?git-board\.js["']/i);
+  const script = await board.request('/git-board.js');
+  assert.equal(script.http,200);
+  const render = boardView(board,script.data);
   await render.configure();
   const list = render.node('git-board-pending-decisions');
   const listed = render.node('git-board-pending-decisions-list');
@@ -554,8 +557,10 @@ test('Board renders the question as text and resumes only from the separate answ
   assert.doesNotMatch(listed.innerHTML,/<em>Disponible<\/em>/);
   await render.render((await board.request(task)).data);
   const content = render.node('workspace-container').innerHTML;
-  assert.ok(/&lt;em&gt;Disponible&lt;\/em&gt; &amp; en espera/.test(content) ||
-    render.node('git-agent-decision-question').textContent === question);
+  if (!/&lt;em&gt;Disponible&lt;\/em&gt; &amp; en espera/.test(content)) {
+    assert.match(content,/id="git-agent-decision-question"/);
+    assert.equal(render.node('git-agent-decision-question').textContent,question);
+  }
   assert.doesNotMatch(content,/<em>Disponible<\/em>|id="git-agent-assignment-confirm"/);
   assert.match(content,/id="git-agent-decision-answer"/);
   assert.match(content,/id="git-agent-decision-submit"/);

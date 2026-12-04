@@ -13,7 +13,7 @@ test_runner: node-test
 test_scope: infrastructure
 test_timeout: 240
 tests: 'tools/kdd-board/tests/board-blocking-decisions.test.ts'
-tests_sha256: '4094d87452cecdfec59ad9b6b0015dc27889ada4d3922cdae74fb8495875a8ee'
+tests_sha256: 'b985fb0bd25a4091475c31662c1614eda1a572dd62fc5d6f13af188c74d65fab'
 oracle_files: ['docs/reports/BOARD-BLOCKING-DECISION-PROTOCOL.md', 'tools/kdd-board/tests/board-blocking-decisions.test.ts', 'tools/kdd-board/tests/board-blocking-agent.mjs', 'tools/kdd-board/tests/board-ephemeral-fixture.mjs', 'tools/kdd-board/tests/project-fixture.ts', 'tests/fixtures/board_ephemeral_assignment.py', 'tests/fixtures/board_finish_acceptance.py', 'tests/test_generated_task_evidence.py', 'tests/test_fixture_preparation.py', 'tests/__init__.py', 'scripts/trusted_ci.py', 'scripts/oracle_execution.py', 'scripts/oracle_inventory.py', 'scripts/unittest_oracle_runner.py', 'tools/kdd-board/package.json', 'tools/kdd-board/package-lock.json']
 touch_only: ['tools/kdd-board/src/git-api.ts', 'tools/kdd-board/src/server.ts', 'tools/kdd-board/src/git-task-store.ts', 'tools/kdd-board/src/board-agent-assignment.ts', 'tools/kdd-board/public/index.html', 'tools/kdd-board/public/git-board.js', 'scripts/board_agent_assignment.py']
 budget:
