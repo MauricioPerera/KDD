@@ -8,6 +8,7 @@ Bienvenido a la base de conocimiento del proyecto. El formato de los nodos está
 - [Cierre con aceptación desde KDD Board](./contracts/board-finish-acceptance.md)
 - [Recuperación del cierre con aceptación de Board](./contracts/board-acceptance-recovery.md)
 - [Encargo efímero e integración desde Board](./contracts/board-ephemeral-assignment.md)
+- [Aclaración bloqueante en un encargo de Board](./contracts/board-blocking-decision.md)
 - [Lecciones del banco de regresiones web](../docs/reports/KDD-BANCO-REGRESIONES-LECCIONES.md)
 - [Delegación efímera con Goldfish](./delegacion-efimera-goldfish.md)
 - [Vigencia de oráculos](./contracts/traceability-oracle-freshness.md)
