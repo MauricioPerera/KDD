@@ -64,6 +64,10 @@
 
   <!-- View 1: Kanban Board -->
   <div class="view-container" id="view-board">
+    <section class="task-workspace" id="git-board-pending-decisions" aria-labelledby="git-board-decisions-title" hidden>
+      <h2 id="git-board-decisions-title">Decisiones pendientes</h2>
+      <ul id="git-board-pending-decisions-list" aria-live="polite"></ul>
+    </section>
     <div class="board-container">
       <!-- 1. Backlog -->
       <div class="kanban-column" data-status="backlog">

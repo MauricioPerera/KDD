@@ -88,16 +88,31 @@ async function allowVaultWrite(res: http.ServerResponse): Promise<boolean> {
   return false;
 }
 
+function decodeBody(chunks: Buffer[], size: number): string {
+  try {
+    return new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(Buffer.concat(chunks,size));
+  } catch {
+    throw new SyntaxError('Invalid UTF-8 request body');
+  }
+}
+
 function parseJsonBody<T>(req: http.IncomingMessage, schema?: z.ZodType<T>): Promise<T> {
   return new Promise((resolve, reject) => {
-    let body = '';
+    const chunks: Buffer[] = [];
+    let size = 0;
     req.on('data', (chunk: Buffer | string) => {
-      body += chunk;
-      if (Buffer.byteLength(body) > 1024 * 1024) { reject(new Error('Request body too large')); req.destroy(); }
+      const part = typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
+      size += part.length;
+      if (size > 1024 * 1024) {
+        reject(new Error('Request body too large'));
+        req.destroy();
+        return;
+      }
+      chunks.push(part);
     });
     req.on('end', () => {
       try {
-        const parsed = body ? JSON.parse(body) : ({} as T);
+        const parsed = size ? JSON.parse(decodeBody(chunks,size)) : ({} as T);
         requireStableLegacyContext();
         resolve(schema ? schema.parse(parsed) : parsed);
       } catch (err) {
