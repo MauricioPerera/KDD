@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import {execFileSync, spawn, type ChildProcess} from 'node:child_process';
-import {randomBytes, randomUUID} from 'node:crypto';
+import {createHash, randomBytes, randomUUID} from 'node:crypto';
 import {once} from 'node:events';
 import fs from 'node:fs';
+import {request as httpRequest, type IncomingMessage} from 'node:http';
 import path from 'node:path';
 import {test, type TestContext} from 'node:test';
 import {setTimeout as delay} from 'node:timers/promises';
@@ -25,6 +26,7 @@ const prepare = fileURLToPath(new URL('../../../tests/fixtures/board_ephemeral_a
 type Reply = {http:number; data:any};
 type Board = {
   request(route:string, method?:string, body?:object, authenticated?:boolean):Promise<Reply>;
+  rawResponse(body:Buffer, split?:number):Promise<Reply>;
   stop():Promise<void>;
 };
 
@@ -52,6 +54,60 @@ function jsonl(file:string) {
   return completeLines.map(line => JSON.parse(line));
 }
 
+function crashOnDurableAnswer(area:string, state:string, env:NodeJS.ProcessEnv) {
+  const prefix = path.join(area,'answer-crash-venv');
+  execFileSync(python,['-B','-m','venv','--without-pip',prefix],{env,timeout:45000});
+  const executable = path.join(prefix,process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
+  const purelib = execFileSync(executable,['-B','-c','import sysconfig; print(sysconfig.get_path("purelib"))'],
+    {env,encoding:'utf8',timeout:15000}).trim();
+  const observer = [
+    'import json, os, sys',
+    'from pathlib import Path',
+    'if Path(sys.argv[0]).name == "board_agent_assignment.py" and "answer" in sys.argv:',
+    '    original = os.replace',
+    '    file = Path(' + JSON.stringify(state) + ')',
+    '    marker = Path(' + JSON.stringify(path.join(area,'answer-persisted')) + ')',
+    '    def has_answer(value):',
+    '        if not isinstance(value, dict):',
+    '            return False',
+    '        return (value.get("answer") == ' + JSON.stringify(answer) +
+      ' or any(has_answer(item) for item in value.values()))',
+    '    def cut(source, target, *args, **kwargs):',
+    '        original(source, target, *args, **kwargs)',
+    '        if Path(target) == file and has_answer(json.loads(file.read_bytes())):',
+    '            marker.write_text(str(os.getpid()), encoding="ascii")',
+    '            os._exit(89)',
+    '    os.replace = cut',
+    '',
+  ].join('\n');
+  fs.writeFileSync(path.join(purelib,'sitecustomize.py'),observer);
+  return executable;
+}
+
+function hasOwnedProcess(root:string, env:NodeJS.ProcessEnv) {
+  const observer = [
+    'import json, sys',
+    'from pathlib import Path',
+    'root = Path(sys.argv[1])',
+    'sys.path.insert(0, str(root / "scripts"))',
+    'from tasks import _attempts, _owner_active, _oracle_group_active',
+    'path = root / ".git/kdd-board-assignments/TASK-001.json"',
+    'record = json.loads(path.read_bytes()) if path.is_file() else None',
+    'active = bool(record and record.get("owner") and _owner_active(record))',
+    'with _attempts(root) as db:',
+    '    rows = db.execute("SELECT * FROM acceptance_attempt").fetchall() if db is not None else []',
+    '    for row in rows:',
+    '        if row["phase"] in ("claimed", "running", "publishing"):',
+    '            active |= _owner_active(row) or _oracle_group_active(row["oracle_group"])',
+    'print(int(active))',
+  ].join('\n');
+  return execFileSync(python,['-B','-c',observer,root],{env,encoding:'ascii',timeout:12000}).trim() === '1';
+}
+
+function parseReply(http:number, text:string): Reply {
+  try { return {http,data:JSON.parse(text)}; } catch { return {http,data:text}; }
+}
+
 function project(t:TestContext, scenario='normal') {
   const area = fs.realpathSync(tempOutsideGit('kdd-board-decision-'));
   const root = path.join(area,'project');
@@ -76,21 +132,32 @@ function project(t:TestContext, scenario='normal') {
     releaseAgent();
     releaseOracle();
     for (const child of children) await stop(child);
+    if (fs.existsSync(state)) await until(() => hasOwnedProcess(root,env), active => !active,
+      'workers of this fixture to finish',45000);
+    for (const {source,directory} of jsonl(path.join(area,'decision-links.jsonl'))) {
+      assert.equal(path.dirname(source),path.dirname(directory));
+      assert.match(path.basename(directory),/^kdd-agent-[0-9a-f]{32}$/);
+      assert.match(path.basename(source),/^kdd-decision-link-[0-9a-f-]{36}\.json$/);
+      if (fs.existsSync(source)) fs.unlinkSync(source);
+    }
     assert.equal(fs.realpathSync(area), area);
     assert.ok(path.basename(area).startsWith('kdd-board-decision-'));
     fs.rmSync(area, {recursive:true,force:true,maxRetries:10,retryDelay:150});
   });
   const {approved_ref} = JSON.parse(execFileSync(python, ['-B',prepare,root],
     {env,encoding:'utf8',timeout:45000}));
+  if (scenario === 'crash-after-answer') env.KDD_PYTHON = crashOnDurableAnswer(area,state,env);
   fs.mkdirSync(path.join(root,'.kdd-board'), {recursive:true});
   fs.writeFileSync(path.join(root,'.kdd-board/vault.env'), 'KDD_DECISION_VAULT_CANARY=fixture-only\n');
-  const git = (...args:string[]) => execFileSync('git', ['--no-replace-objects','-C',root,...args],
-    {env,encoding:'utf8',timeout:12000}).trim();
+  const gitBytes = (...args:string[]) => execFileSync('git',['--no-replace-objects','-C',root,...args],
+    {env,timeout:12000});
+  const git = (...args:string[]) => gitBytes(...args).toString('utf8').trim();
   const head = () => git('rev-parse','refs/heads/main');
   const branch = 'refs/heads/task/TASK-001';
   const refs = () => [head(),git('rev-parse',branch),git('status','--porcelain')];
   const ready = head();
   const launches = () => jsonl(path.join(area,'decision-launches.jsonl'));
+  const invocations = () => jsonl(path.join(area,'decision-invocations.jsonl'));
   const oracles = () => jsonl(path.join(area,'runs.jsonl'));
   const journal = () => fs.readFileSync(state,'utf8');
 
@@ -113,14 +180,30 @@ function project(t:TestContext, scenario='normal') {
         method, headers:{'content-type':'application/json', ...(authenticated ? {authorization:'Bearer '+token} : {})},
         body:body === undefined ? undefined : JSON.stringify(body), signal:AbortSignal.timeout(25000),
       });
-      const text = await response.text();
-      let data;
-      try { data = JSON.parse(text); } catch { data = text; }
-      return {http:response.status,data};
+      return parseReply(response.status,await response.text());
     }
-    return {request,stop:() => stop(child)};
+    async function rawResponse(body:Buffer, split?:number) {
+      const stream = httpRequest({hostname:'127.0.0.1',port,path:answerPath,method:'POST',
+        headers:{authorization:'Bearer '+token,'content-type':'application/json','content-length':body.length},
+        signal:AbortSignal.timeout(25000)});
+      stream.setNoDelay(true);
+      async function upload() {
+        if (split !== undefined) {
+          stream.write(body.subarray(0,split));
+          await delay(175);
+        }
+        stream.end(body.subarray(split ?? 0));
+      }
+      const [[response]] = await Promise.all([once(stream,'response') as Promise<[IncomingMessage]>,upload()]);
+      const chunks: Buffer[] = [];
+      for await (const chunk of response) chunks.push(chunk);
+      return parseReply(response.statusCode ?? 0,Buffer.concat(chunks).toString('utf8'));
+    }
+    return {request,rawResponse,stop:() => stop(child)};
   }
-  return {open,ready,approved_ref,git,head,branch,refs,launches,oracles,journal,releaseAgent,releaseOracle};
+  return {open,ready,approved_ref,git,gitBytes,head,branch,refs,launches,invocations,oracles,journal,releaseAgent,
+    releaseOracle,crashed:() => fs.existsSync(path.join(area,'answer-persisted')),
+    lockBytes:() => fs.readFileSync(path.join(root,'.git/kdd-tasks.lock'))};
 }
 
 type Project = ReturnType<typeof project>;
@@ -143,6 +226,9 @@ async function start(board:Board, p:Project) {
 
 async function pause(board:Board, p:Project) {
   const started = await start(board,p);
+  const [launch] = await until(p.launches, rows => rows.length > 0,'question channel in agent packet');
+  assert.equal(launch.packet.question_output?.path,'.kdd-board-question.json');
+  assert.match(launch.packet.instruction,/\.kdd-board-question\.json/);
   const paused = await waitForState(board,'waiting_for_answer');
   assert.equal(paused.assignment_id, started.assignment_id);
   assert.equal(paused.branch_base, p.ready);
@@ -161,6 +247,7 @@ function assertUntouched(p:Project, state:string, refs:string[]) {
   assert.equal(p.journal(), state);
   assert.deepEqual(p.refs(), refs);
   assert.equal(p.launches().length, 1);
+  assert.equal(p.invocations().length, 1);
   assert.equal(p.oracles().length, 0);
 }
 
@@ -237,13 +324,64 @@ test('an advance of either Git ref rejects a response before storing or dispatch
   assertUntouched(p,saved,mainMoved);
 });
 
+test('an interrupted answer commit remains queryable without taking the abandoned Git lock', async t => {
+  const p = project(t,'crash-after-answer');
+  const board = await p.open();
+  const paused = await pause(board,p);
+  const reply = response(paused);
+  const refs = p.refs();
+  const interrupted = await board.request(answerPath,'POST',reply);
+  assert.ok(interrupted.http >= 400,JSON.stringify(interrupted));
+  assert.equal(p.crashed(),true,'the response was written before the coordinator stopped');
+  const saved = p.journal();
+  const lock = p.lockBytes();
+  await board.stop();
+  const reopened = await p.open();
+  const replay = await reopened.request(answerPath,'POST',reply);
+  assert.equal(replay.http,200,JSON.stringify(replay));
+  assert.equal(replay.data.assignment_id,paused.assignment_id);
+  assert.equal(replay.data.state,'failed');
+  assert.equal(replay.data.error_code,'TASK_AGENT_INTERRUPTED');
+  assert.deepEqual(p.lockBytes(),lock);
+  assert.deepEqual((await reopened.request(queue)).data,[]);
+  assertUntouched(p,saved,refs);
+});
+
+test('fragmented HTTP preserves literal UTF-8 and rejects malformed response bytes', async t => {
+  const p = project(t);
+  const board = await p.open();
+  const paused = await pause(board,p);
+  const body = Buffer.from(JSON.stringify(response(paused)),'utf8');
+  const offset = body.indexOf(Buffer.from('🧪','utf8'));
+  assert.ok(offset > 0);
+  const damaged = Buffer.from(body);
+  damaged[offset] = 0xff;
+  const saved = p.journal();
+  const refs = p.refs();
+  const invalid = await board.rawResponse(damaged,offset+2);
+  assert.equal(invalid.http,400,JSON.stringify(invalid));
+  assertUntouched(p,saved,refs);
+  const accepted = await board.rawResponse(body,offset+2);
+  assert.ok([200,202].includes(accepted.http),JSON.stringify(accepted));
+  const candidate = await waitForState(board,'proposed');
+  assert.equal(candidate.assignment_id,paused.assignment_id);
+  assert.equal(p.launches()[1].packet.decision.answer,answer);
+  assert.equal(p.invocations().length,2);
+  assert.equal(p.head(),refs[0]);
+});
+
 test('concurrent answer retries launch once and an explicit confirmation closes Git in two passes', async t => {
   const p = project(t,'held');
   const first = await p.open();
   const paused = await pause(first,p);
-  const reply = response(paused);
   const refs = p.refs();
   const second = await p.open();
+  const replies = [response(paused),{...response(paused),answer:'Usa el texto «Disponible».'}];
+  const competing = await Promise.all([first,second].map((board,index) => board.request(answerPath,'POST',replies[index])));
+  assert.deepEqual(competing.map(result => result.http).sort(),[202,409]);
+  const winner = competing.findIndex(result => result.http === 202);
+  assert.equal(competing[1-winner].data.code,'TASK_DECISION');
+  const reply = replies[winner];
   const receipts = await Promise.all([first,second].map(board => board.request(answerPath,'POST',reply)));
   for (const receipt of receipts) {
     assert.equal(receipt.http,202,JSON.stringify(receipt));
@@ -271,8 +409,12 @@ test('concurrent answer retries launch once and an explicit confirmation closes 
   assert.equal(p.git('diff','--name-only',p.ready,proposal.proposed_commit),'src/feature1.py');
   const launches = p.launches();
   assert.equal(launches.length,2);
+  assert.equal(p.invocations().length,2);
   assert.notEqual(launches[0].directory,launches[1].directory);
-  assert.deepEqual(launches[1].packet.decision,{decision_id:reply.decision_id,question,answer});
+  const taskBeforeStart = createHash('sha256').update(
+    p.gitBytes('show',p.ready+':knowledge/tasks/TASK-001.md')).digest('hex');
+  assert.deepEqual(launches.map(launch => launch.taskSnapshot),[taskBeforeStart,taskBeforeStart]);
+  assert.deepEqual(launches[1].packet.decision,{decision_id:reply.decision_id,question,answer:reply.answer});
   assert.equal(launches[1].recordedBeforeLaunch,true);
   for (const key of ['assignment_id','task_id','approved_ref','branch_base','contract_sha256','touch_only','test_command']) {
     assert.deepEqual(launches[1].packet[key],launches[0].packet[key],key);
@@ -299,14 +441,23 @@ test('concurrent answer retries launch once and an explicit confirmation closes 
   const canonical = JSON.parse(p.git('show','main:'+artifact.data.artifact.path));
   assert.equal(canonical.approved_ref,p.approved_ref);
   assert.equal(canonical.tested_commit,merged);
-  assert.equal(canonical.acceptance.checks.length,6);
+  assert.deepEqual(canonical.acceptance.checks.map((check:any) => check.obligation).sort(),
+    ['budget','dependencies','forbids','invariants','oracle-execution','signature']);
+  const hashes = new Map<string,string>();
   for (const check of canonical.acceptance.checks) {
     assert.deepEqual(check.passes.map((pass:any) => pass.iteration),[1,2]);
     assert.match(check.passes[0].case_ids_sha256,/^[a-f0-9]{64}$/);
     assert.equal(check.passes[0].case_ids_sha256,check.passes[1].case_ids_sha256);
     assert.ok(check.passes.every((pass:any) => pass.executed === 1));
+    hashes.set(check.obligation,check.passes[0].case_ids_sha256);
   }
+  const primaryHash = hashes.get('oracle-execution');
+  hashes.delete('oracle-execution');
+  const policyHashes = new Set(hashes.values());
+  assert.equal(policyHashes.size,1);
+  assert.ok(primaryHash && !policyHashes.has(primaryHash));
   assert.deepEqual(p.oracles().map(row => row.head),Array(12).fill(merged));
+  assert.deepEqual(p.oracles().map(row => row.kind).sort(),[...Array(10).fill('policy'),'primary','primary']);
   await reopened.stop();
   const last = await p.open();
   const closedAgain = await last.request(task+'/integration','POST',confirmation);
@@ -318,6 +469,7 @@ test('concurrent answer retries launch once and an explicit confirmation closes 
   assert.equal(answerAgain.data.assignment_id,paused.assignment_id);
   assert.equal(p.git('rev-list','--count','--first-parent',p.ready+'..main'),'3');
   assert.equal(p.launches().length,2);
+  assert.equal(p.invocations().length,2);
   assert.equal(p.oracles().length,12);
   assert.equal(p.git('status','--porcelain'),'');
 });
@@ -335,9 +487,27 @@ for (const scenario of ['extra-field','with-edits','oversized-file','oversized-q
     assert.equal(p.git('diff','--name-only',p.ready,p.head()),'knowledge/tasks/TASK-001.md');
     assert.deepEqual((await board.request(queue)).data,[]);
     assert.equal(p.launches().length,1);
+    assert.equal(p.invocations().length,1);
     assert.equal(p.oracles().length,0);
   });
 }
+
+test('one clarification cannot be turned into another approval or another question', async t => {
+  const p = project(t,'second-question');
+  const board = await p.open();
+  const paused = await pause(board,p);
+  const refs = p.refs();
+  const retry = await board.request(answerPath,'POST',response(paused));
+  assert.ok([200,202].includes(retry.http),JSON.stringify(retry));
+  const failed = await waitForState(board,'failed');
+  assert.ok(['TASK_DECISION','TASK_PERIMETER'].includes(failed.error_code),JSON.stringify(failed));
+  assert.equal(failed.assignment_id,paused.assignment_id);
+  assert.equal(failed.proposed_commit,null);
+  assert.deepEqual((await board.request(queue)).data,[]);
+  assert.equal(p.invocations().length,2);
+  assert.equal(p.oracles().length,0);
+  assert.deepEqual(p.refs(),refs);
+});
 
 function boardView(board:Board) {
   const nodes = new Map<string,any>();
@@ -345,7 +515,8 @@ function boardView(board:Board) {
     if (!nodes.has(id)) nodes.set(id,{
       innerHTML:'',textContent:'',value:'',hidden:false,disabled:false,dataset:{},style:{},
       classList:{add(){},remove(){}},closest(){return this;},insertAdjacentHTML(){},
-      addEventListener(){},setAttribute(){},querySelectorAll(){return [];},
+      events:new Map(), addEventListener(type:string, listener:()=>void){this.events.set(type,listener);},
+      setAttribute(){},querySelectorAll(){return [];},
     });
     return nodes.get(id);
   }
@@ -366,31 +537,40 @@ function boardView(board:Board) {
 test('Board renders the question as text and resumes only from the separate answer action', async t => {
   const p = project(t,'held');
   const board = await p.open();
-  const paused = await pause(board,p);
+  const page = await board.request('/');
+  assert.equal(page.http,200);
+  assert.match(page.data,/id="git-board-pending-decisions"/);
+  assert.match(page.data,/id="git-board-pending-decisions-list"/);
   const render = boardView(board);
   await render.configure();
   const list = render.node('git-board-pending-decisions');
   const listed = render.node('git-board-pending-decisions-list');
+  assert.doesNotMatch(listed.innerHTML+' '+listed.textContent,/TASK-001/);
+  const paused = await pause(board,p);
+  await render.configure();
   assert.equal(list.hidden,false);
   assert.match(listed.innerHTML+' '+listed.textContent,/TASK-001/);
   assert.match(listed.innerHTML+' '+listed.textContent,/Disponible/);
   assert.doesNotMatch(listed.innerHTML,/<em>Disponible<\/em>/);
   await render.render((await board.request(task)).data);
   const content = render.node('workspace-container').innerHTML;
-  assert.match(content,/&lt;em&gt;Disponible&lt;\/em&gt; &amp; en espera/);
+  assert.ok(/&lt;em&gt;Disponible&lt;\/em&gt; &amp; en espera/.test(content) ||
+    render.node('git-agent-decision-question').textContent === question);
   assert.doesNotMatch(content,/<em>Disponible<\/em>|id="git-agent-assignment-confirm"/);
   assert.match(content,/id="git-agent-decision-answer"/);
   assert.match(content,/id="git-agent-decision-submit"/);
   assert.equal(p.launches().length,1);
   render.node('git-agent-decision-answer').value = answer;
   const submit = render.node('git-agent-decision-submit');
-  assert.equal(typeof submit.onclick,'function');
-  await submit.onclick({preventDefault(){}});
+  const click = submit.onclick ?? submit.events.get('click');
+  assert.equal(typeof click,'function');
+  await click.call(submit,{preventDefault(){}});
   await until(p.launches,runs => runs.length >= 2,'answer through Board');
   p.releaseAgent();
   const proposal = await waitForState(board,'proposed');
   assert.equal(proposal.assignment_id,paused.assignment_id);
   assert.equal(p.launches().length,2);
+  assert.equal(p.invocations().length,2);
   assert.equal(p.launches()[1].packet.decision.answer,answer);
   assert.equal(p.oracles().length,0);
 });
