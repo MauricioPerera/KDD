@@ -467,7 +467,7 @@ def _new_record(root, path, task_id, approved):
 
 
 def _dispatch(root, path, record):
-    options = ({'creationflags': subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP}
+    options = ({'creationflags': subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP}
                if os.name == 'nt' else {'start_new_session': True})
     executable = sys.executable
     if os.name == 'nt' and sys.prefix != sys.base_prefix:
