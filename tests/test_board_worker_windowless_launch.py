@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -87,7 +88,18 @@ class BoardWorkerWindowlessTests(unittest.TestCase):
             self.fail('Fixture worker exceeded cleanup bound; retained ' + str(self.area))
         self.assertEqual(self.area.resolve(strict=True), self.area)
         self.assertTrue(os.path.samestat(self.area.lstat(), self.area_identity))
-        shutil.rmtree(self.area)
+        shutil.rmtree(self.area, onerror=self.remove_readonly)
+
+    def remove_readonly(self, remove, name, error):
+        path = Path(name)
+        info = path.lstat()
+        if (os.name != 'nt' or not isinstance(error[1], PermissionError)
+                or not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                or getattr(info, 'st_file_attributes', 0) & 0x400
+                or not path.resolve(strict=True).is_relative_to(self.area)):
+            raise error[1]
+        os.chmod(path, info.st_mode | stat.S_IWUSR)
+        remove(name)
 
     def state(self, expected):
         self.assertTrue(_wait_owned(self.workers()), 'The real worker did not exit')
@@ -129,7 +141,7 @@ class BoardWorkerWindowlessTests(unittest.TestCase):
         self.assertEqual(_birth(worker['pid']), worker['birth'])
 
     def release(self, worker):
-        (self.area / ('release-worker-' + str(worker['pid']))).touch()
+        (self.area / f"release-worker-{worker['pid']}-{worker['birth']}").touch()
 
     def test_vetted_worker_preserves_identity_after_the_launcher_exits(self):
         started = self.cli('submit', self.approved)

@@ -41,7 +41,7 @@ def observe(destination):
 def hold_worker(directory):
     pid = os.getpid()
     identity = _birth(pid)
-    release = directory / ('release-worker-' + str(pid))
+    release = directory / f'release-worker-{pid}-{identity}'
     marker = directory / f'worker-{pid}-{identity}.json'
     pending = marker.with_suffix('.pending')
     try:

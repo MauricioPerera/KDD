@@ -12,7 +12,7 @@ test_runner: python-unittest
 test_scope: infrastructure
 test_timeout: 240
 tests: 'tests/test_board_worker_windowless_launch.py'
-tests_sha256: 'a493716ed35b31dffc9d4cfd19762486ed6261e438377028f5afed005ebaad6a'
+tests_sha256: 'bfc3dbeac3f63e90ccee09848a34d7db8c59666ba6713bcf71f5e45dae725810'
 oracle_files: ['tests/test_board_worker_windowless_launch.py', 'tests/fixtures/board_worker_launch_probe.py', 'tests/fixtures/board_ephemeral_assignment.py', 'tests/fixtures/board_finish_acceptance.py', 'tests/fixtures/board_recovery_project.py', 'tests/test_board_onboarding_audit.py', 'tests/test_generated_task_evidence.py', 'tests/test_fixture_preparation.py', 'tests/__init__.py', 'scripts/trusted_ci.py', 'scripts/process_tree.py', 'tools/kdd-board/tests/board-blocking-agent.mjs']
 touch_only: ['scripts/board_agent_assignment.py']
 budget:
