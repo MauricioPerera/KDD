@@ -12,7 +12,7 @@ test_runner: python-unittest
 test_scope: infrastructure
 test_timeout: 240
 tests: 'tests/test_board_worker_windowless_launch.py'
-tests_sha256: 'dac26c167d9b6c6a67240c04857f48001c396a87671d82d9b5da52605d5da081'
+tests_sha256: 'a493716ed35b31dffc9d4cfd19762486ed6261e438377028f5afed005ebaad6a'
 oracle_files: ['tests/test_board_worker_windowless_launch.py', 'tests/fixtures/board_worker_launch_probe.py', 'tests/fixtures/board_ephemeral_assignment.py', 'tests/fixtures/board_finish_acceptance.py', 'tests/fixtures/board_recovery_project.py', 'tests/test_board_onboarding_audit.py', 'tests/test_generated_task_evidence.py', 'tests/test_fixture_preparation.py', 'tests/__init__.py', 'scripts/trusted_ci.py', 'scripts/process_tree.py', 'tools/kdd-board/tests/board-blocking-agent.mjs']
 touch_only: ['scripts/board_agent_assignment.py']
 budget:
@@ -55,10 +55,11 @@ Cambiar el modo de lanzamiento. Conservar los límites de los oráculos y del
 
 ## Tests
 
-Registrar la llamada que crea el proceso real, cotejar su identidad y comprobar
-pregunta, respuesta y propuesta con Git real. Medir la regresión completa de
-Board, las 15 integraciones, ambas pasadas de cada plataforma y la cobertura
-de la primera.
+Registrar la creación del proceso real y cotejar su identidad con el
+coordinador ya cerrado, antes de liberar una barrera. Comprobar pregunta,
+respuesta y propuesta con Git real. Medir la regresión completa de
+Board y las 15 integraciones de `board-blocking-decisions.test.ts`. Comprobar
+ambas pasadas de cada plataforma y la cobertura de la primera.
 
 ## Constraints
 
