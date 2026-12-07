@@ -13,7 +13,7 @@ test_runner: node-test
 test_scope: infrastructure
 test_timeout: 300
 tests: examples/lean-board-acceptance/closure.test.mjs
-tests_sha256: '2820a89348d064f1a3aff16b39fd1dd5df7ed0b739a4d51b598cb1f9648ed82e'
+tests_sha256: '3c0bc989cc11bf3e3e570d57e67bb3feead2011f8c269b5b586f70a12f90955d'
 oracle_files: ['examples/lean-board-acceptance/closure.test.mjs', 'examples/lean-board-acceptance/Spec.lean', 'examples/lean-board-acceptance/Check.lean', 'examples/lean-board-acceptance/Proofs.lean', 'examples/lean-board-acceptance/lean-toolchain', 'tests/fixtures/board_finish_acceptance.py', 'tests/test_generated_task_evidence.py', 'tests/test_fixture_preparation.py', 'tests/__init__.py', 'scripts/trusted_ci.py', 'tools/kdd-board/tests/project-fixture.ts', 'tools/kdd-board/package.json', 'tools/kdd-board/package-lock.json']
 touch_only: ['examples/lean-board-acceptance/Closure.lean', 'examples/lean-board-acceptance/README.md']
 budget:

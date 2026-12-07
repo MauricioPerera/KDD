@@ -126,11 +126,17 @@ async function boardFixture(cleanups, root) {
     return {code: response.status, data: await response.json()};
   }
   const status = () => request(acceptance);
-  const settle = () => waitFor(status, row => row.data.state !== 'running');
+  let observedClosure = false;
+  async function settle() {
+    const settled = await waitFor(status, row => row.code === 200 &&
+      ['idle', 'failed', 'done'].includes(row.data.state));
+    observedClosure = settled.data.state === 'done';
+    return settled;
+  }
   cleanups.push(async () => {
     try {
       release();
-      await settle();
+      if (!observedClosure) await settle();
     } finally {
       server.closeAllConnections();
       await new Promise(resolve => server.close(resolve));
