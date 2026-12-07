@@ -13,7 +13,7 @@ test_runner: node-test
 test_scope: infrastructure
 test_timeout: 300
 tests: examples/lean-board-acceptance/closure.test.mjs
-tests_sha256: '71dacb97e70f3a283c9c288353eabae497b298e4d066849da2cc376f20dda216'
+tests_sha256: '2820a89348d064f1a3aff16b39fd1dd5df7ed0b739a4d51b598cb1f9648ed82e'
 oracle_files: ['examples/lean-board-acceptance/closure.test.mjs', 'examples/lean-board-acceptance/Spec.lean', 'examples/lean-board-acceptance/Check.lean', 'examples/lean-board-acceptance/Proofs.lean', 'examples/lean-board-acceptance/lean-toolchain', 'tests/fixtures/board_finish_acceptance.py', 'tests/test_generated_task_evidence.py', 'tests/test_fixture_preparation.py', 'tests/__init__.py', 'scripts/trusted_ci.py', 'tools/kdd-board/tests/project-fixture.ts', 'tools/kdd-board/package.json', 'tools/kdd-board/package-lock.json']
 touch_only: ['examples/lean-board-acceptance/Closure.lean', 'examples/lean-board-acceptance/README.md']
 budget:
@@ -43,7 +43,7 @@ Las estructuras y el predicado ClosedUnderPolicy se fijan en [Spec.lean](../Spec
 ## Examples
 
 - Con la matriz completa y el commit probado como único padre, Board muestra done y Lean acepta el recibo.
-- Con un SHA distinto, una obligación omitida o una segunda pasada con otro inventario, Lean rechaza el recibo. Board rechaza la variante sin segunda pasada al leerla del Git de prueba.
+- Con un SHA distinto, una obligación omitida o una segunda pasada con otro inventario, Lean rechaza el recibo. La ruta de evidencia de Board acepta el recibo reordenado con su nueva huella y rechaza la variante que carece de la segunda pasada de budget.
 
 ## Do / Don't
 

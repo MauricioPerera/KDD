@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {execFileSync} from 'node:child_process';
+import {execFileSync, spawnSync} from 'node:child_process';
 import {createHash, randomBytes} from 'node:crypto';
 import {once} from 'node:events';
 import fs from 'node:fs';
@@ -19,14 +19,20 @@ const leanCommit = '611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9';
 function cleanupStack(t) {
   const actions = [];
   t.after(async () => {
-    for (const action of actions.reverse()) await action();
+    const errors = [];
+    for (const action of actions.reverse()) {
+      try { await action(errors.length === 0); }
+      catch (error) { errors.push(error); }
+    }
+    if (errors.length) throw new AggregateError(errors, 'Lean pilot cleanup failed');
   });
   return actions;
 }
 
 function temporary(cleanups) {
   const root = fs.realpathSync(tempOutsideGit('kdd-lean-close-'));
-  cleanups.push(() => {
+  cleanups.push(safeToRemove => {
+    if (!safeToRemove) throw new Error('Retained the temporary fixture at ' + root);
     assert.equal(fs.realpathSync(root), root);
     assert.ok(path.basename(root).startsWith('kdd-lean-close-'));
     fs.rmSync(root, {recursive: true, force: true, maxRetries: 3});
@@ -46,7 +52,12 @@ function loadLean(root) {
   assert.equal(fs.readFileSync(path.join(sources, 'lean-toolchain'), 'utf8').trim(), 'leanprover/lean4:v4.36.0');
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('LEAN_')));
   env.LEAN_PATH = sources;
-  const run = (...argv) => execFileSync(binary, argv, {cwd: sources, env, encoding: 'utf8', timeout: 45_000});
+  function run(...argv) {
+    const result = spawnSync(binary, argv, {cwd: sources, env, encoding: 'utf8', timeout: 45_000});
+    assert.ifError(result.error);
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    return result.stdout;
+  }
   const version = run('--version');
   assert.match(version, /version 4\.36\.0,/);
   assert.ok(version.includes('commit ' + leanCommit));
@@ -117,8 +128,8 @@ async function boardFixture(cleanups, root) {
   const status = () => request(acceptance);
   const settle = () => waitFor(status, row => row.data.state !== 'running');
   cleanups.push(async () => {
-    release();
     try {
+      release();
       await settle();
     } finally {
       server.closeAllConnections();
@@ -217,10 +228,16 @@ function observationsFor(expected, receipt) {
     ['different-policy', copy => {copy.policy_sha256 = hash('another policy');}],
     ['missing-obligation', copy => {copy.checks.pop();}],
     ['repeated-obligation', copy => {copy.checks[1] = copy.checks[0];}],
-    ['missing-second-pass', copy => {copy.checks[0].passes.pop();}],
+    ['unexpected-obligation', copy => {copy.checks[0].obligation = 'outside-policy';}],
+    ['missing-second-pass', copy => {copy.checks.find(row => row.obligation === 'budget').passes.pop();}],
     ['wrong-pass-number', copy => {copy.checks[0].passes[1].iteration = 1;}],
     ['zero-cases', copy => {for (const row of copy.checks[0].passes) row.executed = 0;}],
+    ['different-positive-counts', copy => {copy.checks[0].passes[1].executed += 1;}],
     ['changed-inventory', copy => {copy.checks[0].passes[1].case_ids_sha256 = hash('other case');}],
+    ['invalid-equal-inventories', copy => {
+      for (const row of copy.checks[0].passes) row.case_ids_sha256 = 'invalid';
+    }],
+    ['invalid-first-output-digest', copy => {copy.checks[0].passes[0].output_sha256 = 'invalid';}],
     ['invalid-output-digest', copy => {copy.checks[0].passes[1].output_sha256 = 'invalid';}],
   ];
   const changed = edits.map(([name, edit]) => {
@@ -231,20 +248,34 @@ function observationsFor(expected, receipt) {
   return {accepted, rejected: [...absent, ...changed]};
 }
 
-async function rejectIncompleteReceipt(board, published, incomplete) {
+function commitReceiptVariant(board, published, checks) {
   const node = 'knowledge/tasks/TASK-001.md';
-  const report = {...published.report, acceptance: {...published.report.acceptance, checks: incomplete.checks}};
+  const report = {...published.report, acceptance: {...published.report.acceptance, checks}};
   const raw = JSON.stringify(report, null, 2) + '\n';
-  fs.writeFileSync(path.join(board.project.root, published.artifact.path), raw);
+  const receiptFile = path.join(board.project.root, published.artifact.path);
+  const previous = hash(fs.readFileSync(receiptFile));
   const file = path.join(board.project.root, node);
   const original = fs.readFileSync(file, 'utf8');
-  assert.ok(original.includes(published.artifact.sha256));
-  fs.writeFileSync(file, original.replace(published.artifact.sha256, hash(raw)));
+  assert.ok(original.includes(previous));
+  fs.writeFileSync(receiptFile, raw);
+  fs.writeFileSync(file, original.replace(previous, hash(raw)));
   board.git('add', '--', node, published.artifact.path);
-  board.git('commit', '-qm', 'Controlled receipt with one pass missing');
-  const rejected = await board.status();
+  board.git('commit', '-qm', 'Exercise the evidence projection with a controlled receipt');
+  return hash(raw);
+}
+
+async function compareReceiptVariants(board, published, reordered, incomplete) {
+  const digest = commitReceiptVariant(board, published, reordered.checks);
+  const accepted = await board.request(task + '/evidence');
+  assert.equal(accepted.code, 200);
+  assert.equal(accepted.data.status, 'available');
+  assert.equal(accepted.data.artifact.sha256, digest);
+
+  commitReceiptVariant(board, published, incomplete.checks);
+  const rejected = await board.request(task + '/evidence');
   assert.equal(rejected.code, 409);
   assert.equal(rejected.data.code, 'TASK_EVIDENCE_INVALID');
+  return {reordered: accepted.code, incomplete: rejected.code};
 }
 
 test('Lean proves equivalence with the sealed closure rule using standard axioms', t => {
@@ -261,14 +292,15 @@ test('the Lean checker agrees with live Board and rejects incomplete receipt var
   const closed = await closeAfterRetry(board, expected);
   const published = await readPublished(board, closed);
   const {accepted, rejected} = observationsFor(expected, published.receipt);
+  const reordered = accepted.find(row => row.name === 'rows-reordered');
   const incomplete = rejected.find(row => row.name === 'missing-second-pass');
-  await rejectIncompleteReceipt(board, published, incomplete.receipt);
+  const projection = await compareReceiptVariants(board, published, reordered.receipt, incomplete.receipt);
   const trace = path.join(root, 'trace.json');
   fs.writeFileSync(trace, JSON.stringify({expected, observations: [...accepted, ...rejected]}));
   const actual = JSON.parse(compile('--run', 'Check.lean', trace));
   t.diagnostic(JSON.stringify({tested_commit: expected.tested_commit, approved_ref: expected.approved_ref,
     closed_commit: closed.closed_commit, receipt_sha256: published.artifact.sha256,
-    obligations: expected.obligations.length, verdicts: actual}));
+    obligations: expected.obligations.length, projection, verdicts: actual}));
   assert.deepEqual(actual, [
     ...accepted.map(row => [row.name, true]), ...rejected.map(row => [row.name, false]),
   ]);
