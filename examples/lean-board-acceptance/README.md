@@ -10,6 +10,8 @@ El cotejo de integración usa Board, HTTP autenticado y Git reales sobre un proy
 
 La demostración formal cubre los valores de las estructuras del modelo. La integración comprueba cómo se obtienen esos valores de una ejecución concreta de Board. El fixture reutiliza la prueba de política en cinco filas y observa el SHA y el número de ejecuciones reales.
 
+[Informe del piloto y evidencia del PR #235](../../docs/reports/KDD-LEAN-BOARD-PILOTO.md)
+
 ## Repetir el piloto
 
 Instalar Node.js 24, Python, Git y la [distribución de Lean 4.36.0](https://github.com/leanprover/lean4/releases/tag/v4.36.0). El archivo [lean-toolchain](lean-toolchain) fija la versión. El oráculo coteja también el commit de la distribución de Lean. KDD_LEAN_BIN identifica el directorio bin real que contiene lean o lean.exe. KDD_PYTHON puede indicar el intérprete que usará Board.
