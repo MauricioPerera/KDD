@@ -284,7 +284,11 @@ def _publish_proposal(root, path, record, changes):
         _save(path, record)
         journal.git(root, 'update-ref', _branch(task), proposal, record['branch_base'])
         record['state'] = 'proposed'
-        _save(path, record)
+        try:
+            _save(path, record)
+        except OSError:
+            # Git published this SHA. The earlier record is sufficient to recover it.
+            pass
 
 
 def _work(root, path, assignment_id):
@@ -298,8 +302,10 @@ def _work(root, path, assignment_id):
     except (TaskError, OSError, ValueError, subprocess.SubprocessError) as error:
         code = str(error).partition(':')[0] if isinstance(error, TaskError) else 'TASK_AGENT_FAILED'
         with _locked(root):
-            record.update(state='failed', error_code=code, proposed_commit=None)
-            _save(path, record)
+            current = _read(path)
+            if current and current['assignment_id'] == assignment_id:
+                current.update(state='failed', error_code=code, proposed_commit=None)
+                _save(path, current)
 
 
 def _confirmed_main(root, record, head):
@@ -319,18 +325,25 @@ def _view(root, record):
     if record is None:
         return None
     result = {key: record[key] for key in VISIBLE}
-    if record['state'] == 'failed':
+    state = record['state']
+    if state == 'failed':
         result['error_code'] = record['error_code']
-    elif record.get('confirmation'):
+        return result
+    if record.get('confirmation'):
         integrated = _confirmed_main(root, record, journal.commit_sha(root, MAIN))
         if integrated:
             result.update(state='integrated', integrated_commit=integrated)
-    elif record['state'] == 'working':
-        if record['proposed_commit'] and (
-                journal.commit_sha(root, record['branch']) == record['proposed_commit']):
-            result['state'] = 'proposed'
-        elif not _owner_active(record):
-            result.update(state='failed', error_code='TASK_AGENT_INTERRUPTED', proposed_commit=None)
+        return result
+    if state == 'starting':
+        result['state'] = 'working'
+        return result
+    if state != 'working':
+        return result
+    proposal = record['proposed_commit']
+    if proposal and journal.commit_sha(root, record['branch']) == proposal:
+        result['state'] = 'proposed'
+    elif not _owner_active(record):
+        result.update(state='failed', error_code='TASK_AGENT_INTERRUPTED', proposed_commit=None)
     return result
 
 
@@ -347,15 +360,68 @@ def _new_record(root, path, task_id, approved):
              'TASK_APPROVAL', 'workspace contract differs from the approved bytes')
     _agent_command()
     _scratch_parent(root)
-    result = journal._mutate_locked(root, 'start', task_id, {'assignee': 'codex-ephemeral'})
     record = dict(assignment_id=str(uuid4()), task_id=task_id, approved_ref=approved, branch_base=head,
-                  started_main=result['commit'], branch=_branch(task), contract_sha256=_digest(contract),
+                  started_main=None, branch=_branch(task), contract_sha256=_digest(contract),
                   contract_path=task['contract'], touch_only=metadata['touch_only'],
-                  test_command=metadata['test_command'], state='working', proposed_commit=None,
-                  owner=_owner(os.getpid()))
+                  test_command=metadata['test_command'], state='starting', proposed_commit=None,
+                  owner=None)
+    _save(path, record)
+    return record
+
+
+def _start_options(record):
+    return dict(assignee='codex-ephemeral', reason='Board assignment ' + record['assignment_id'])
+
+
+def _published_start(root, record):
+    head = journal._clean_main(root)
+    base = record['branch_base']
+    if head == base or journal.git(root, 'show', '-s', '--format=%P', head) != base:
+        return None
+    task_id = record['task_id']
+    if journal.git(root, 'diff', '--name-only', base, head, '--') != task_path(task_id):
+        return None
+    task = _task(root, task_id, head)
+    expected = dict(_start_options(record), status='in_progress',
+                    approved_ref=record['approved_ref'], branch_base=base)
+    if all(task[key] == value for key, value in expected.items()) and (
+            _branch(task) == record['branch'] and journal.commit_sha(root, record['branch']) == base):
+        return head
+    return None
+
+
+def _remember_start(path, record, commit):
+    record['started_main'] = commit
+    try:
+        _save(path, record)
+    except OSError:
+        # Retry the exact commit while still holding the journal lock.
+        _save(path, record)
+
+
+def _record_start(root, path, record):
+    journal._clean_main(root, record['branch_base'])
+    try:
+        result = journal._mutate_locked(root, 'start', record['task_id'], _start_options(record))
+    except (TaskError, OSError, ValueError, subprocess.SubprocessError):
+        started = _published_start(root, record)
+        if started:
+            _remember_start(path, record, started)
+        raise
+    _remember_start(path, record, result['commit'])
+
+
+def _start_assignment(root, path, record):
+    _agent_command()
+    _scratch_parent(root)
+    if record['started_main'] is None:
+        _record_start(root, path, record)
+    journal._clean_main(root, record['started_main'])
+    _require(journal.commit_sha(root, record['branch']) == record['branch_base'],
+             'TASK_RACE', 'task branch advanced before agent dispatch')
+    record.update(state='working', owner=_owner(os.getpid()))
     _save(path, record)
     _dispatch(root, path, record)
-    return record
 
 
 def _dispatch(root, path, record):
@@ -379,14 +445,20 @@ def _dispatch(root, path, record):
     _save(path, record)
 
 
+def _require_assignment_ref(record, approved):
+    _require(record['approved_ref'] == approved, 'TASK_APPROVAL', 'assignment approved reference changed')
+
+
 def _submit(root, path, task_id, approved):
     record = _read(path)
-    if record is None:
+    if record:
+        _require_assignment_ref(record, approved)
+    if record is None or record['state'] == 'starting':
         with _locked(root):
-            record = _read(path)
-            if record is None:
-                record = _new_record(root, path, task_id, approved)
-    _require(record['approved_ref'] == approved, 'TASK_APPROVAL', 'assignment approved reference changed')
+            record = _read(path) or _new_record(root, path, task_id, approved)
+            _require_assignment_ref(record, approved)
+            if record['state'] == 'starting':
+                _start_assignment(root, path, record)
     return _view(root, record)
 
 
