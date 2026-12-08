@@ -75,7 +75,25 @@ Pages descarga ambos nombres exactos del workflow_run.id y run_attempt que
 disparo el evento, en directorios ubuntu-latest y windows-latest separados.
 No selecciona latest, glob ni otro intento. actions:read permite esa lectura;
 los permisos de publicacion y la condicion de main exitoso se conservan.
-Instala requirements-change-audit.txt antes del discovery estricto.
+El discovery estricto usa `requirements-change-audit.txt` y el lock
+`tools/context-v03/requirements.txt`, instalado con `--require-hashes`.
+
+# Preview local
+
+Usa Python 3.11, Git y Node 24 desde la raíz del repositorio. Instala las
+mismas dependencias fijadas del workflow y elige un destino nuevo fuera
+del checkout.
+
+```sh
+python -m pip install --only-binary=:all: -r requirements-change-audit.txt
+python -m pip install --require-hashes --only-binary=:all: -r tools/context-v03/requirements.txt
+npm ci --prefix site --ignore-scripts --no-audit --no-fund
+python -m unittest tests.test_pages_build
+python site/build.py --output ../kdd-pages-preview --ci-run-url https://github.com/MauricioPerera/KDD/actions/runs/40141077949
+```
+
+La URL histórica identifica el enlace de la portada del preview. El
+inventario de este modo proviene del discovery local.
 
 # Comprobaciones antes de publicar
 

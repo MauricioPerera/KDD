@@ -1611,27 +1611,31 @@ def mutate(repo_root, operation, task_id, options):
         raise TaskError('TASK_OPERATION: unknown operation')
     root = Path(repo_root).resolve()
     with _lock(root), object_cache():
-        head, nodes, before, task, body = _prepare(root, operation, task_id, options)
-        expected = {'ready': 'backlog', 'start': 'ready', 'block': 'in_progress',
-                    'resume': 'needs_human_input', 'finish': 'in_progress'}
-        if before and before['status'] != expected[operation]:
-            raise TaskError('TASK_TRANSITION: {} cannot {}'.format(before['status'], operation))
-        safe_path(root, task_path(task_id))
-        if operation == 'create':
-            safe_path(root, 'knowledge/index.md')
-        extra, branch = _changes(root, operation, task, _MutationContext(head, options))
-        completed = {key for key, pair in nodes.items() if pair[0]['status'] == 'done'}
-        errors = validate_transition(before, task, completed)
-        if any(dep not in nodes for dep in task['depends_on']):
-            errors.append('TASK_DEPENDENCIES: prerequisite task is missing')
-        if errors:
-            raise TaskError('; '.join(errors))
-        changes = {task_path(task_id): render_task(task, body).encode('utf-8'), **extra}
-        if operation == 'create':
-            index = safe_path(root, 'knowledge/index.md')
-            content = index.read_text(encoding='utf-8')
-            if '(./tasks/)' not in content and '(tasks/)' not in content:
-                changes['knowledge/index.md'] = (content.rstrip() + '\n\n- [Tasks](./tasks/)\n').encode('utf-8')
-        publication = (branch, 'chore({}): {}'.format(task_id.lower(), operation))
-        revision = _publish(root, head, changes, publication)
-        return {'commit': revision, 'task': task}
+        return _mutate_locked(root, operation, task_id, options)
+
+
+def _mutate_locked(root, operation, task_id, options):
+    head, nodes, before, task, body = _prepare(root, operation, task_id, options)
+    expected = {'ready': 'backlog', 'start': 'ready', 'block': 'in_progress',
+                'resume': 'needs_human_input', 'finish': 'in_progress'}
+    if before and before['status'] != expected[operation]:
+        raise TaskError('TASK_TRANSITION: {} cannot {}'.format(before['status'], operation))
+    safe_path(root, task_path(task_id))
+    if operation == 'create':
+        safe_path(root, 'knowledge/index.md')
+    extra, branch = _changes(root, operation, task, _MutationContext(head, options))
+    completed = {key for key, pair in nodes.items() if pair[0]['status'] == 'done'}
+    errors = validate_transition(before, task, completed)
+    if any(dep not in nodes for dep in task['depends_on']):
+        errors.append('TASK_DEPENDENCIES: prerequisite task is missing')
+    if errors:
+        raise TaskError('; '.join(errors))
+    changes = {task_path(task_id): render_task(task, body).encode('utf-8'), **extra}
+    if operation == 'create':
+        index = safe_path(root, 'knowledge/index.md')
+        content = index.read_text(encoding='utf-8')
+        if '(./tasks/)' not in content and '(tasks/)' not in content:
+            changes['knowledge/index.md'] = (content.rstrip() + '\n\n- [Tasks](./tasks/)\n').encode('utf-8')
+    publication = (branch, 'chore({}): {}'.format(task_id.lower(), operation))
+    revision = _publish(root, head, changes, publication)
+    return {'commit': revision, 'task': task}

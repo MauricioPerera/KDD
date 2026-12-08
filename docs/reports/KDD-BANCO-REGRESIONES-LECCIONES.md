@@ -103,3 +103,56 @@ Los adjuntos reproducen los bytes de `docs/task-evidence/TASK-006-4d9e582711556b
 Los ensayos válidos se repitieron tras ajustar el observador para cotejar las marcas de inicio de proceso de cada sistema. Los cierres de la prueba quedaron en sus clones. Se cotejó el `main` habitual del banco en `3607cad` y las huellas originales del marcador y del ZIP activo.
 
 La reentrega de eventos del piloto de coordinación ofrece evidencia de recuperación para su propio flujo. [Piloto de MCP Events](KDD-MCP-EVENTS-IMPACTO.md)
+
+## Encargo efímero y cierre de TASK-007 desde Board
+
+El piloto del 29 de noviembre de 2026 encargó a Codex la lectura de un resumen de corridas guardadas. Board inició el agente en una copia aislada, con el contrato y las pruebas aprobados. El agente entregó un cambio en `scripts/regbank_run_summary.py`. El primer candidato falló en Windows al emitir Unicode con CP1252. Una sesión nueva entregó la propuesta que pasó los mismos 11 casos en Windows con CP1252 y en Ubuntu. La integración se solicitó tras confirmar explícitamente ese SHA. [Contrato del encargo](../../knowledge/contracts/board-ephemeral-assignment.md)
+
+| Referencia | Valor |
+| --- | --- |
+| Board del piloto | `0dd3a767454be732eaea647f8b10713549bf67c1` |
+| Baseline aprobado del banco | `5d11fd1fee38a58290c43f4a472c51a755440829` |
+| Propuesta confirmada | `70a722db69dce2e0d7d04109fbf07a9cbf14f420` |
+| Commit integrado y probado | `caf64167c17c1033477cd65b4e509877b4b22065` |
+| Único cierre Git | `58535ddd16d3711be678e4de6d1a506521b48ddf` |
+| Encargo | `8996b6ba-a415-4fa9-bfb8-43055c057810` |
+| Intento de aceptación | `28270421-8f62-4487-a5a6-f159666447d6` |
+
+En el clon Windows del banco se detuvo Board después de publicar el merge y antes de despachar la aceptación. Al arrancar, Board recuperó `caf6416`. Dos solicitudes idénticas devolvieron HTTP 202 con el mismo `run_id`. Tras terminar las pruebas y reiniciar otra vez, la misma solicitud devolvió HTTP 200 con ese intento y el cierre ya registrado. Git muestra un único merge y un único cierre, hijo directo del commit probado.
+
+El recibo acredita **dos pasadas de seis obligaciones** del contrato, con los mismos 11 IDs por obligación. El adjunto coincide byte a byte con el recibo del commit de cierre. Su SHA-256 es `6175115f92d91e263ac20a68ae3d19fe031ad9f23e5aaf7a0e5a4435a2275070`. Las 11 integraciones de Board pasaron también en Windows y Ubuntu sobre `0dd3a76`. El recorrido con Codex real y reinicio se comprobó en el clon Windows. [Recibo de TASK-007](task-007-board-assignment/receipt.json) · [Pruebas de Board](../../tools/kdd-board/tests/board-ephemeral-assignment.test.ts)
+
+### Coordinación pendiente
+
+1. La herramienta WebMCP `update_task_status` anuncia que cerrar verifica las pruebas. Se ejecutó su cliente real contra Board HTTP con `TASK-007` en `caf6416` y devolvió `503 TASK_UNAVAILABLE`. La aceptación quedó en `idle` y Git conservó el mismo SHA. El encargo y la confirmación están disponibles en la vista de Board. [Reproducción](task-007-board-assignment/coordination-check.json) · [Catálogo WebMCP](../../tools/kdd-board/src/git-bridge.ts)
+2. En un clon que recibió solo el historial Git, Board volvió a mostrar el mismo cierre y la huella del recibo. El encargo quedó ausente y el campo `run_id` mostró el SHA del cierre. La continuidad del encargo y del intento depende del directorio Git del repositorio original. [Lectura desde el clon](task-007-board-assignment/coordination-check.json)
+3. El relevo de revisión lee un v1 ya preparado para el SHA seleccionado. Incorporar esa revisión al encargo de Board sigue pendiente. La confirmación humana de la propuesta ya forma parte del flujo probado. [Relevo de revisión](../../knowledge/contracts/board-review-handoff.md)
+
+### Build de Pages del candidato
+
+En un clon limpio, el generador de Pages calculó 4.229.138 bytes en `0dd3a76` y 4.230.777 con la guía nueva. Ambos superan el límite de 4.194.304 bytes. El mismo generador produjo un snapshot de 4.185.034 bytes a partir de `main` en `eeb9ed5`.
+
+Las fichas de cuatro auditorías conservan sus encabezados y enlazan el contenido completo en el archivo. Con ese ajuste, el snapshot queda en 4.187.348 bytes y deja 6.956 bytes de margen. [Expedientes de auditoría](ARCHIVO-AUDITORIAS-TAREAS-Y-BOARD.md)
+
+## Repetir el encargo en Windows
+
+Para usar Board con otro proyecto Git de KDD, instala sus dependencias con
+`npm ci --ignore-scripts --prefix tools/kdd-board`. Desde la raíz de KDD,
+indica el proyecto y el ejecutable local de Codex. Ejemplo en PowerShell.
+
+```powershell
+$env:KDD_PROJECT_DIR = 'C:\proyectos\mi-proyecto'
+$env:KDD_BOARD_AGENT_ARGV = ConvertTo-Json -Compress -InputObject @(
+  'C:\ruta\a\codex.exe', '-c', 'windows.sandbox="unelevated"'
+)
+npm --prefix tools/kdd-board start
+```
+
+Usa una sesión de Codex autenticada y una tarea `ready` con baseline
+aprobado y política de aceptación. Abre la tarea y pulsa **Encargar a Codex**.
+Board prepara una copia aislada. Pulsa **Consultar encargo** para ver el SHA
+de la propuesta y revisa el cambio con `git show` en el proyecto. Pulsa
+**Confirmar SHA e integrar** cuando apruebes ese SHA. Si Board se reinicia
+después de integrar, vuelve a la tarea en el mismo repositorio y pulsa
+**Retomar aceptación del SHA**.
+El cierre registra las dos pasadas sobre el commit integrado.

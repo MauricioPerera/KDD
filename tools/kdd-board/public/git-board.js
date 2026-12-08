@@ -7,6 +7,7 @@
   const escape = value => String(value ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   let configuration;
   let mode;
+  let agentAssignment;
   let selectedId;
   let pending = false;
   let reviewState = {};
@@ -17,6 +18,7 @@
     if (!configuration) configuration = (async () => {
       const config = await api('/api/board');
       mode = config.mode;
+      agentAssignment = config.agent_assignment === true;
       if (mode !== 'git') return config;
       node('git-create-fields').hidden = false;
       node('task-id').required = true;
@@ -261,7 +263,74 @@
     } finally {pending=false;node('git-submit').disabled=false;}
   }
 
-  function taskHtml(detail) {
+
+  async function assignmentFor(detail, api) {
+    if (!agentAssignment || !['ready','in_progress','done'].includes(detail.status)) return null;
+    try {
+      return {record:await api('/api/tasks/' + encodeURIComponent(detail.id) + '/assignment')};
+    } catch (error) {
+      return {record:null,error:error.message};
+    }
+  }
+
+  function assignmentHtml(detail, view) {
+    if (!view) return '';
+    const {record, error} = view;
+    const message = {
+      working:'El agente está preparando la propuesta.',
+      proposed:'Propuesta lista para revisión.',
+      integrated:'Propuesta integrada. Consulta la aceptación para ver el resultado.',
+      failed:'El encargo terminó con un error.',
+    };
+    const proposal = record?.proposed_commit;
+    const canConfirm = detail.status === 'in_progress' &&
+      ['proposed','integrated'].includes(record?.state) && proposal;
+    return `<section aria-labelledby="git-agent-assignment-heading">
+      <h3 id="git-agent-assignment-heading">Encargo a Codex</h3>
+      <p id="git-agent-assignment-result" role="status" aria-live="polite">${escape(error || message[record?.state] || '')}
+      ${escape(record?.error_code || '')}</p>
+      ${record ? `<p>Encargo <code>${escape(record.assignment_id)}</code></p>` : ''}
+      ${proposal ? `<p>SHA propuesto <code>${escape(proposal)}</code></p>` : ''}
+      ${!record && !error && detail.status === 'ready'
+        ? '<button type="button" class="btn" id="git-agent-assignment-start">Encargar a Codex</button>' : ''}
+      ${canConfirm ? `<button type="button" class="btn btn-primary" id="git-agent-assignment-confirm">${record.state === 'integrated'
+        ? 'Retomar aceptación del SHA' : 'Confirmar SHA e integrar'}</button>` : ''}
+      <button type="button" class="btn" id="git-agent-assignment-refresh">Consultar encargo</button>
+    </section>`;
+  }
+
+  async function submitAssignment(task, api, refresh, action, data) {
+    if (pending) return;
+    const feedback = node('git-agent-assignment-result');
+    pending = true;
+    feedback.textContent = 'Registrando solicitud…';
+    try {
+      await api('/api/tasks/' + encodeURIComponent(task.id) + '/' + action,{
+        method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),
+      });
+      feedback.textContent = 'Solicitud registrada.';
+    } catch (error) {
+      feedback.textContent = error.message;
+      return;
+    } finally {
+      pending = false;
+    }
+    await refresh();
+  }
+
+  function bindAssignment(task, api, refresh, view) {
+    if (!view) return;
+    const {record} = view;
+    const start = node('git-agent-assignment-start');
+    if (start) start.onclick = () => submitAssignment(task,api,refresh,'assignment',{approved_ref:task.approved_ref});
+    const confirm = node('git-agent-assignment-confirm');
+    if (confirm && record?.proposed_commit) confirm.onclick = () => submitAssignment(task,api,refresh,'integration',{
+      assignment_id:record.assignment_id,proposed_commit:record.proposed_commit,
+    });
+    node('git-agent-assignment-refresh').onclick = refresh;
+  }
+
+  function taskHtml(detail, assignment) {
     return `<section class="git-task">
         <button type="button" class="btn" id="git-back">Volver al tablero</button>
         <h2>${escape(detail.id)}: ${escape(detail.title)}</h2><p>${escape(detail.description)}</p>
@@ -274,6 +343,7 @@
         <dt>Commit verificado</dt><dd><code>${escape(detail.verified_ref || 'Pendiente')}</code></dd>
         <dt>Evidencia</dt><dd><code>${escape(detail.evidence || 'Pendiente')}</code></dd></dl>
         ${actionFields(detail)}<p id="git-action-result" role="status" aria-live="polite"></p>
+        ${assignmentHtml(detail, assignment)}
         ${acceptanceHtml(detail)}
         <section aria-labelledby="git-review-heading">
           <h3 id="git-review-heading">Revisión del candidato</h3>
@@ -300,10 +370,12 @@
     selectedId = task.id;
     try {
       const detail = task.journal ? task : await api(`/api/tasks/${encodeURIComponent(task.id)}`);
+      const assignment = await assignmentFor(detail, api);
       if (selectedId !== task.id) return;
       // A read already in flight must not replace a field focused while it awaited Git.
       if (pending || fields.some(id=>node(id) === document.activeElement)) return;
-      node('workspace-container').innerHTML = taskHtml(detail);
+      node('workspace-container').innerHTML = taskHtml(detail, assignment);
+      bindAssignment(detail,api,refresh,assignment);
       node('git-back').onclick = () => window.switchView('board');
       node('git-review-load').onclick = () => loadReview(task.id, api);
       paintReview();

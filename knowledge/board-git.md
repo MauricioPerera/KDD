@@ -20,6 +20,12 @@ esquemas WebMCP. Consultar `main` antes de reintentar una transicion.
 [errores HTTP y WebMCP](contracts/board-webmcp-errors.md),
 [catalogo](contracts/board-contract-refresh.md) y [recuperacion](contracts/board-polling-recovery.md).
 
+## Encargar una tarea a Codex
+
+[Configuración y pasos de Board](../docs/reports/KDD-BANCO-REGRESIONES-LECCIONES.md#repetir-el-encargo-en-windows).
+[Contrato del encargo](contracts/board-ephemeral-assignment.md) y
+[recuperación del estado](contracts/board-assignment-state-recovery.md).
+
 ## Retomar una revision
 
 Guardar `selection.json` en `.agents/logs/board-reviews/TASK-ID/` con SHA completos.
