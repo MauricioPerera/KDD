@@ -14,6 +14,23 @@
   let evidenceState = {};
   let acceptanceState = {};
 
+  async function loadDecisions(api) {
+    if (!agentAssignment) return;
+    const section = node('git-board-pending-decisions');
+    const list = node('git-board-pending-decisions-list');
+    try {
+      const decisions = await api('/api/board/pending-decisions');
+      const markup = decisions.map(({task_id, question}) =>
+        `<li><button type="button" class="btn" data-action="goTask" data-task-id="${escape(task_id)}">
+          ${escape(task_id)}</button> ${escape(question)}</li>`).join('');
+      if (list.innerHTML !== markup) list.innerHTML = markup;
+      section.hidden = decisions.length === 0;
+    } catch {
+      list.innerHTML = '<li>No se pudieron consultar las decisiones.</li>';
+      section.hidden = false;
+    }
+  }
+
   async function configure(api) {
     if (!configuration) configuration = (async () => {
       const config = await api('/api/board');
@@ -47,6 +64,7 @@
         select.innerHTML = options;
         select.value = contracts.some(c=>c.id === selected) ? selected : '';
       }
+      await loadDecisions(api);
     }
     return config;
   }
@@ -273,11 +291,20 @@
     }
   }
 
+  function decisionHtml(decision) {
+    if (!decision) return '';
+    return `<p id="git-agent-decision-question" style="white-space:pre-wrap">${escape(decision.question)}</p>
+      <label for="git-agent-decision-answer">Respuesta</label>
+      <textarea id="git-agent-decision-answer" rows="3"></textarea>
+      <button type="button" class="btn btn-primary" id="git-agent-decision-submit">Responder y reanudar</button>`;
+  }
+
   function assignmentHtml(detail, view) {
     if (!view) return '';
     const {record, error} = view;
     const message = {
       working:'El agente está preparando la propuesta.',
+      waiting_for_answer:'El agente espera una aclaración.',
       proposed:'Propuesta lista para revisión.',
       integrated:'Propuesta integrada. Consulta la aceptación para ver el resultado.',
       failed:'El encargo terminó con un error.',
@@ -291,6 +318,7 @@
       ${escape(record?.error_code || '')}</p>
       ${record ? `<p>Encargo <code>${escape(record.assignment_id)}</code></p>` : ''}
       ${proposal ? `<p>SHA propuesto <code>${escape(proposal)}</code></p>` : ''}
+      ${decisionHtml(record?.pending_decision)}
       ${!record && !error && detail.status === 'ready'
         ? '<button type="button" class="btn" id="git-agent-assignment-start">Encargar a Codex</button>' : ''}
       ${canConfirm ? `<button type="button" class="btn btn-primary" id="git-agent-assignment-confirm">${record.state === 'integrated'
@@ -327,6 +355,11 @@
     if (confirm && record?.proposed_commit) confirm.onclick = () => submitAssignment(task,api,refresh,'integration',{
       assignment_id:record.assignment_id,proposed_commit:record.proposed_commit,
     });
+    const answer = node('git-agent-decision-submit');
+    if (answer && record?.pending_decision) answer.onclick = () => submitAssignment(task,api,refresh,'assignment/answer',{
+      assignment_id:record.assignment_id,branch_base:record.branch_base,
+      decision_id:record.pending_decision.decision_id,answer:node('git-agent-decision-answer').value,
+    });
     node('git-agent-assignment-refresh').onclick = refresh;
   }
 
@@ -359,7 +392,7 @@
   }
 
   async function render(task,api,refresh) {
-    const fields = ['git-approved-ref','git-assignee','git-reason','git-next-status'];
+    const fields = ['git-approved-ref','git-assignee','git-reason','git-next-status','git-agent-decision-answer'];
     if (selectedId === task.id && (pending || fields.some(id=>node(id) === document.activeElement))) return;
     const opening = node('view-task-detail')?.classList?.contains?.('hidden');
     if (selectedId !== task.id) {

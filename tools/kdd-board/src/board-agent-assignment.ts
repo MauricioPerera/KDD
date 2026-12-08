@@ -5,6 +5,11 @@ import type {TaskAcceptance} from './task-acceptance.ts';
 const commit = z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/);
 const assignmentRequest = z.object({approved_ref:commit}).strict();
 const integrationRequest = z.object({assignment_id:z.uuid(),proposed_commit:commit}).strict();
+const clarification = z.string().refine(value => value.trim() && !value.includes('\0')
+  && Buffer.byteLength(value) <= 2048 && Buffer.from(value).toString('utf8') === value);
+const answerRequest = z.strictObject({
+  assignment_id:z.uuid(),decision_id:z.uuid(),branch_base:commit,answer:clarification,
+});
 
 type Integration = {assignment_id:string; proposed_commit:string; integrated_commit:string};
 
@@ -25,6 +30,14 @@ export class BoardAgentAssignment {
 
   submit(id: string, request: unknown) {
     return this.store.agentAssignment('submit', id, assignmentRequest.parse(request).approved_ref);
+  }
+
+  pending() {
+    return this.store.pendingDecisions();
+  }
+
+  answer(id: string, request: unknown) {
+    return this.store.answerAssignment(id,answerRequest.parse(request));
   }
 
   async integrate(id: string, request: unknown) {
