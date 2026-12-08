@@ -21,7 +21,11 @@ En Ubuntu, si faltan bibliotecas del sistema, usa la misma CLI con
 node tools/kdd-board/browser-pilot/run.mjs --approved-ref SHA_COMPLETO --output RUTA_NUEVA_FUERA_DE_KDD
 ```
 
-El destino debe tener un padre existente. Al aprobarse la ejecución contiene report.json y receipt.json. El recibo vincula los bytes del reporte, los IDs, el checkout y el baseline. También contiene el tiempo de Chromium en browser_ms, la huella del ejecutable y los hashes del estado Git consultado.
+El destino debe tener un padre existente. Al aprobarse la ejecución contiene
+`report.json`, `review-handoff.png` y `receipt.json`. El recibo vincula la
+captura del candidato listo al reporte, al checkout, al caso y a la corrida.
+Registra además el baseline, el tiempo de Chromium en `browser_ms`, la huella
+del ejecutable y los hashes del estado Git consultado.
 
 Para comprobar los campos del reporte por separado, pasa el status del proceso y, si lo conoces, el ID de la ejecución anterior. La procedencia y frescura las comprueba el comando que ejecuta Chromium.
 
@@ -53,13 +57,15 @@ piloto y fija estas variables antes de arrancar Board con un proyecto Git.
   de los bytes de `receipt.json`, separados por `:`. Toma ambos del paquete
   original que quieres cotejar.
 
-El panel muestra el resultado, intento y duración de los dos casos. La huella
-del reporte corresponde a la corrida completa. El perfil actual admite listas
-vacías de adjuntos en intentos y pasos. Puedes verificar ambos paneles desde
-una copia de KDD con su historial e instalación de Chromium fijada.
+El panel muestra el resultado, intento y duración de los dos casos. La fila
+del candidato listo muestra la captura cotejada y su SHA-256. Los paquetes
+históricos mantienen sus filas sin adjuntos. Para verificar el paquete nuevo
+y el rechazo de una imagen ajena, apunta `KDD_CAPTURE_RUNS_DIR` al directorio
+que contiene dos corridas frescas del mismo checkout, `cold` y `warm`.
 
 ```text
 node --test tools/kdd-board/browser-pilot/tests/evidence-browser.test.mjs
+node --test tools/kdd-board/browser-pilot/tests/capture-live.test.mjs
 ```
 
 El [contrato del visor](../../../knowledge/contracts/board-test-evidence.md)
