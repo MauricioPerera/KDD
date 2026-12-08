@@ -183,6 +183,15 @@ test('authentic Chromium failure and empty selection cannot produce a green rece
   assert.deepEqual(fs.readFileSync(evidence), originalV1);
   const report = path.join(project, 'green/report.json');
   const old = fs.readFileSync(report);
+  const readyCase = JSON.parse(old).run.results.find(item => item.testId === knownReport.run.results[0].testId);
+  const capture = readyCase.attempts[0].steps.at(-1);
+  assert.equal(capture.api, 'app.screenshot');
+  assert.equal(capture.label, 'review-handoff');
+  assert.equal(capture.artifacts.length, 1);
+  const png = readyCase.attempts[0].artifacts.find(item => item.id === capture.artifacts[0]);
+  assert.equal(png.mediaType, 'image/png');
+  assert.equal(sha256(fs.readFileSync(path.join(path.dirname(report), 'results', png.path))), png.sha256);
+  t.diagnostic('Review screenshot SHA-256: ' + png.sha256);
   const empty = run('green', ['--grep', '^no-such-pilot-case$']);
   assert.equal(empty.status, 2, empty.stdout + empty.stderr);
   assert.match(empty.stdout + empty.stderr, /NO_TESTS|No tests/i);
@@ -194,7 +203,9 @@ test('authentic Chromium failure and empty selection cannot produce a green rece
   const red = JSON.parse(fs.readFileSync(failedReport, 'utf8')).run;
   assert.equal(red.summary.failed, 1);
   assert.equal(red.summary.passed, 1);
-  assert.equal(red.results.find(item => item.testId === knownReport.run.results[0].testId).status, 'failed');
+  const failedCase = red.results.find(item => item.testId === knownReport.run.results[0].testId);
+  assert.equal(failedCase.status, 'failed');
+  assert.ok(failedCase.attempts[0].steps.every(step => step.api !== 'app.screenshot'));
   assert.match(failed.stdout + failed.stderr, /ASSERTION_FAILED|assertion/i);
   assert.deepEqual(gitState(fixture, env), state);
   t.diagnostic('Chromium returned 0 for both cases, 2 for NO_TESTS with the old report intact, and 1 for the assertion failure');

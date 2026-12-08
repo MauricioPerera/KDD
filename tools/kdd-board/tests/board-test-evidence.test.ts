@@ -285,6 +285,11 @@ test('pin coherence cannot replace the original Chromium verification', async t 
       proof:{...recorded,report_sha256:sha(changedAttachment)}, report:changedAttachment},
     {name:'a step attachment outside the supported pilot format',
       proof:{...recorded,report_sha256:sha(changedStepAttachment)}, report:changedStepAttachment},
+    // The browser-evidence.ts reader must interpret a pinned manifest.
+    {name:'an unsupported capture manifest in a correctly pinned receipt',
+      proof:{...recorded,behavior_evidence:{schema_version:2,captures:[]}}, report},
+    {name:'an empty capture manifest in a correctly pinned receipt',
+      proof:{...recorded,behavior_evidence:{schema_version:1,captures:[]}}, report},
   ];
   for (const probe of cases) {
     await t.test('rejects '+probe.name, async scope=>{

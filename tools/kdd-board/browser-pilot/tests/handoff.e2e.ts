@@ -12,8 +12,11 @@ test('ready candidate requires human approval', async ({app, screen}) => {
   await screen.getByRole('button', 'Consultar revisión').click();
   await expect(screen.getByText('Revisión lista', {exact: true})).toBeVisible();
   await expect(screen.getByText(ready, {exact: true})).toBeVisible();
-  await expect(screen.getByText('Pendiente de aprobación humana del candidato.', {exact: true})).toBeVisible();
+  const approval = screen.getByText('Pendiente de aprobación humana del candidato.', {exact: true});
+  await expect(approval).toBeVisible();
   await expect(screen.getByRole('button', 'Consultar revisión')).toBeEnabled();
+  await approval.scrollIntoView();
+  await app.screenshot('review-handoff');
 });
 
 test('missing evidence stays pending', async ({app, screen}) => {
