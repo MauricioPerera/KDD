@@ -133,3 +133,26 @@ El recibo acredita **dos pasadas de seis obligaciones** del contrato, con los mi
 En un clon limpio, el generador de Pages calculó 4.229.138 bytes en `0dd3a76` y 4.230.777 con la guía nueva. Ambos superan el límite de 4.194.304 bytes. El mismo generador produjo un snapshot de 4.185.034 bytes a partir de `main` en `eeb9ed5`.
 
 Las fichas de cuatro auditorías conservan sus encabezados y enlazan el contenido completo en el archivo. Con ese ajuste, el snapshot queda en 4.187.348 bytes y deja 6.956 bytes de margen. [Expedientes de auditoría](ARCHIVO-AUDITORIAS-TAREAS-Y-BOARD.md)
+
+## Repetir el encargo en Windows
+
+Para usar Board con otro proyecto Git de KDD, instala sus dependencias con
+`npm ci --ignore-scripts --prefix tools/kdd-board`. Desde la raíz de KDD,
+indica el proyecto y el ejecutable local de Codex. Ejemplo en PowerShell.
+
+```powershell
+$env:KDD_PROJECT_DIR = 'C:\proyectos\mi-proyecto'
+$env:KDD_BOARD_AGENT_ARGV = ConvertTo-Json -Compress -InputObject @(
+  'C:\ruta\a\codex.exe', '-c', 'windows.sandbox="unelevated"'
+)
+npm --prefix tools/kdd-board start
+```
+
+Usa una sesión de Codex autenticada y una tarea `ready` con baseline
+aprobado y política de aceptación. Abre la tarea y pulsa **Encargar a Codex**.
+Board prepara una copia aislada. Pulsa **Consultar encargo** para ver el SHA
+de la propuesta y revisa el cambio con `git show` en el proyecto. Pulsa
+**Confirmar SHA e integrar** cuando apruebes ese SHA. Si Board se reinicia
+después de integrar, vuelve a la tarea en el mismo repositorio y pulsa
+**Retomar aceptación del SHA**.
+El cierre registra las dos pasadas sobre el commit integrado.

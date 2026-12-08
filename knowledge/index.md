@@ -8,6 +8,7 @@ Bienvenido a la base de conocimiento del proyecto. El formato de los nodos está
 - [Cierre con aceptación desde KDD Board](./contracts/board-finish-acceptance.md)
 - [Recuperación del cierre con aceptación de Board](./contracts/board-acceptance-recovery.md)
 - [Encargo efímero e integración desde Board](./contracts/board-ephemeral-assignment.md)
+- [Recuperación del estado de encargos de Board](./contracts/board-assignment-state-recovery.md)
 - [Piloto de Lean para el cierre con aceptación de Board](../docs/reports/KDD-LEAN-BOARD-PILOTO.md)
 - [Lecciones del banco de regresiones web](../docs/reports/KDD-BANCO-REGRESIONES-LECCIONES.md)
 - [Delegación efímera con Goldfish](./delegacion-efimera-goldfish.md)
