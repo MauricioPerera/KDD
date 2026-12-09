@@ -50,6 +50,10 @@ pasada. El comprobante distingue dos selecciones distintas con el mismo
 conteo y exige evidencia fresca de ambas pasadas. La salida conserva los
 conteos y añade `oracle_inventory`. [Contrato de identidad de casos](./contracts/adoption-oracle-pass-identity.md)
 
+## Piloto MCP de solo lectura
+
+Codex consultó los recibos de TASK-006 por HTTP local. [Consulta y verificación en main](../docs/reports/KDD-PLUGIN-MCP-REMOTO-PILOTO.md)
+
 ## Alcance del resultado
 
 Para nuevas adopciones, la [guía de instalación](../tools/kdd-adoption/README.md)
