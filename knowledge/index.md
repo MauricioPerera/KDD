@@ -48,6 +48,8 @@ Bienvenido a la base de conocimiento del proyecto. El formato de los nodos está
 - [Glosario](./glosario.md) — terminos de OKF y CCDD.
 - [Guia humana de supervision](./supervision-humana.md) — checklist para revisar un PR.
 - [MCP server propio](./mcp-server.md) — como instalar y registrar los gates de KDD como tools MCP (opt-in, no Nivel 1).
+- [Catalogo publico de recibos](contracts/plugin-public-receipt-catalog.md)
+- [Consulta publica por MCP](contracts/plugin-public-receipt-mcp.md)
 - [Especificación OKF](./OKF-SPEC.md) — spec normativa de nodos OKF.
 - [Metodología de ejecución por contratos](./metodologia-ejecucion.md)
 - [Validación de contratos](./validacion.md) — nodo canónico: niveles 1 y 2, gate multi-lenguaje, export, precedencia del budget y ciclo de vida.
