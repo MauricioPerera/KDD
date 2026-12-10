@@ -15,6 +15,8 @@ const verifier = fileURLToPath(new URL('../browser-pilot/run.mjs', import.meta.u
 const pinFormat = /^([a-f0-9]{40}):([a-f0-9]{64})$/;
 const commitFormat = /^[a-f0-9]{40}$/;
 const maxBytes = 4 * 1024 * 1024;
+const maxCaptureBytes = 1024 * 1024;
+const pngHeader = Buffer.from('89504e470d0a1a0a','hex');
 const digest = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
 
 function sameFile(a: BigIntStats, b: BigIntStats) {
@@ -58,9 +60,9 @@ function isRegularEvidenceFile(info: BigIntStats) {
   return info.isFile() && info.nlink === 1n;
 }
 
-async function readRegular(file: string): Promise<Buffer> {
+async function readRegular(file: string, limit = maxBytes): Promise<Buffer> {
   const before = await fs.lstat(file, {bigint: true});
-  assert.ok(isRegularEvidenceFile(before) && before.size <= BigInt(maxBytes));
+  assert.ok(isRegularEvidenceFile(before) && before.size <= BigInt(limit));
   const flags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
   const handle = await fs.open(file, flags);
   try {
@@ -112,13 +114,27 @@ async function verifyReport(bytes: Buffer, exitCode: number) {
   }
 }
 
-function projectCase(result: any) {
+type Capture = {case_id:string; sha256:string; size:number};
+
+async function projectCapture(directory: string, receipt: any, verified: Capture | undefined) {
+  if (!verified) {
+    assert.ok(!Object.hasOwn(receipt,'behavior_evidence'));
+    return null;
+  }
+  const capture = {checkout:receipt.checkout, case_id:verified.case_id, run_id:receipt.run_id,
+    sha256:verified.sha256, size:verified.size, media_type:'image/png', file:'review-handoff.png'};
+  assert.deepEqual(receipt.behavior_evidence,{schema_version:1,captures:[capture]});
+  const bytes = await readRegular(path.join(directory,capture.file),maxCaptureBytes);
+  assert.equal(bytes.length,capture.size);
+  assert.ok(bytes.subarray(0,pngHeader.length).equals(pngHeader));
+  assert.equal(digest(bytes),capture.sha256);
+  return {...capture,png_base64:bytes.toString('base64')};
+}
+
+function projectCase(result: any, capture: Awaited<ReturnType<typeof projectCapture>>) {
   const attempt = result.attempts[0];
-  assert.deepEqual(attempt.artifacts,[]);
-  assert.ok(Array.isArray(attempt.steps));
-  for (const step of attempt.steps) assert.deepEqual(step.artifacts,[]);
   return {id:result.testId,status:result.status,attempt:attempt.index,
-    duration_ms:attempt.durationMs,artifacts:[]};
+    duration_ms:attempt.durationMs,artifacts:capture?.case_id === result.testId ? [capture] : []};
 }
 
 async function readBrowserEvidence(directory: string, pin: string) {
@@ -133,19 +149,20 @@ async function readBrowserEvidence(directory: string, pin: string) {
   assert.equal(receipt.checkout,checkout);
   assert.equal(receipt.exit_code,0);
   const bytes = await readRegular(path.join(before.canonical,'report.json'));
-  const after = await inspectDirectory(direct);
-  assert.equal(path.relative(before.canonical, after.canonical), '');
-  assert.ok(sameDirectoryChain(before.chain, after.chain) && sameFile(before.leaf, after.leaf));
   const reportHash = digest(bytes);
   assert.equal(reportHash,receipt.report_sha256);
   await verifyCommitPair(checkout,receipt.approved_ref);
   const verified = await verifyReport(bytes,receipt.exit_code);
   assert.equal(receipt.run_id,verified.run_id);
   assert.deepEqual(receipt.ids,verified.ids);
+  const capture = await projectCapture(before.canonical,receipt,verified.capture);
+  const after = await inspectDirectory(direct);
+  assert.equal(path.relative(before.canonical, after.canonical), '');
+  assert.ok(sameDirectoryChain(before.chain, after.chain) && sameFile(before.leaf, after.leaf));
   const {run} = JSON.parse(bytes.toString('utf8'));
   return {status:'available',source:'local_bundle',checkout,approved_ref:receipt.approved_ref,
     run_id:verified.run_id,receipt_sha256:receiptHash,report_sha256:reportHash,
-    cases:run.results.map(projectCase)};
+    cases:run.results.map((result: any) => projectCase(result,capture))};
 }
 
 export async function browserEvidence() {

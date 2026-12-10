@@ -21,7 +21,7 @@ const paths = [
   boardPath + '/tests/project-fixture.ts',
   boardPath + '/tests/browser-pilot-receipt.test.mjs',
   ...['package.json', 'package-lock.json', 'pins.json', configFile, caseFile,
-    'tests/fixture.mjs', 'tests/pilot-live.test.mjs', 'tests/report-v1-pilot.json']
+    'tests/fixture.mjs', 'tests/pilot-live.test.mjs', 'tests/capture-live.test.mjs', 'tests/report-v1-pilot.json']
     .map(name => pilotPath + '/' + name),
 ];
 const ids = ['missing evidence stays pending', 'ready candidate requires human approval']
@@ -32,6 +32,9 @@ const totals = {discovered: 2, selected: 2, executed: 2, passed: 2,
   failed: 0, interrupted: 0, flaky: 0, skipped: 0};
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 const lf = bytes => bytes.toString('utf8').replaceAll('\r\n', '\n');
+const captureFile = 'review-handoff.png';
+const captureLimit = 1024 * 1024;
+const pngHeader = Buffer.from('89504e470d0a1a0a', 'hex');
 
 function readSmall(file) {
   const stat = fs.lstatSync(file);
@@ -64,6 +67,30 @@ function verifyResult(result, pins, window) {
   verifyAttempt(result.attempts[0], pins, window);
 }
 
+function verifiedAttachment(result) {
+  const {artifacts, steps} = result.attempts[0];
+  const attached = steps.filter(step => !empty(step.artifacts));
+  if (empty(artifacts) && empty(attached)) return null;
+  assert.equal(result.testId, ids[1]);
+  assert.equal(artifacts.length, 1);
+  assert.equal(attached.length, 1);
+  const [step] = attached;
+  const [artifact] = artifacts;
+  assert.equal(step.api, 'app.screenshot');
+  assert.equal(step.status, 'passed');
+  assert.equal(step.label, 'review-handoff');
+  assert.equal(step, steps.at(-1));
+  assert.equal(typeof artifact.id, 'string');
+  assert.deepEqual(step.artifacts, [artifact.id]);
+  assert.deepEqual(artifact.producer, {kind: 'step', stepId: step.id});
+  assert.equal(artifact.kind, 'screenshot');
+  assert.equal(artifact.mediaType, 'image/png');
+  assert.equal(artifact.redaction, 'complete');
+  assert.match(artifact.sha256, /^[a-f0-9]{64}$/);
+  assert.ok(Number.isSafeInteger(artifact.size) && artifact.size > pngHeader.length && artifact.size <= captureLimit);
+  return artifact;
+}
+
 function verifyRun(run, pins, previous) {
   assert.match(run.id, runId, 'Invalid run ID');
   assert.notEqual(run.id, previous, 'Run ID was already seen');
@@ -94,7 +121,22 @@ function verifyReport(file, exitCode, {pins, previous}) {
   assert.ok(window.start <= window.end, 'Invalid run dates');
   assert.deepEqual(run.results.map(result => result.testId).sort(), ids, 'Unexpected case inventory');
   for (const result of run.results) verifyResult(result, pins, window);
-  return {raw, run, window};
+  const attachments = run.results.map(verifiedAttachment).filter(Boolean);
+  return {raw, run, window, attachment: attachments[0]};
+}
+
+function captureBytes(root, attachment) {
+  assert.ok(attachment, 'Missing capture from the approved screenshot step');
+  assert.match(attachment.path, /^(?:[\w-]+\/)+[\w-]+\.png$/);
+  const file = path.join(root, attachment.path);
+  assert.ok(!outside(fs.realpathSync(file), fs.realpathSync(root)), 'Capture outside Chromium output');
+  const info = fs.lstatSync(file);
+  assert.ok(info.isFile() && info.nlink === 1 && info.size === attachment.size);
+  const bytes = fs.readFileSync(file);
+  assert.equal(bytes.length, attachment.size);
+  assert.ok(bytes.subarray(0, pngHeader.length).equals(pngHeader));
+  assert.equal(sha256(bytes), attachment.sha256);
+  return bytes;
 }
 
 function localEnv() {
@@ -284,7 +326,8 @@ function browserRun(scope, pins, {modules, previous}) {
   assert.equal(result.status, 0, 'Chromium run failed: ' + String(result.stdout).slice(-4000));
   const report = verifyReport(path.join(out, 'report.json'), result.status, {pins, previous});
   assert.ok(start <= report.window.start && report.window.end <= end, 'Run was not generated during this invocation');
-  return {...report, elapsed: end - start};
+  const png = captureBytes(path.join(out, 'results'), report.attachment);
+  return {...report, elapsed: end - start, png};
 }
 
 function newScope(env) {
@@ -316,8 +359,11 @@ async function pilotRun(args, pins) {
     const result = browserRun(scope, pins, {modules, previous});
     assert.equal(result.run.targets[0].baseOrigin, state.origin, 'Report belongs to another app');
     assert.deepEqual(journal(scope, state), before, 'Board consultation changed the journal');
+    const capture = {checkout: head, case_id: ids[1], run_id: result.run.id,
+      sha256: result.attachment.sha256, size: result.png.length, media_type: 'image/png', file: captureFile};
     return {output, result, receipt: {checkout: head, approved_ref: args['approved-ref'],
       report_sha256: sha256(result.raw), run_id: result.run.id, exit_code: 0, ids, inputs,
+      behavior_evidence: {schema_version: 1, captures: [capture]},
       runtime: pins, chromium_executable_sha256: executable, browser_ms: result.elapsed, journal: before}};
   } finally {
     await finish(board);
@@ -340,7 +386,9 @@ function verifyExternal(args, pins) {
   assert.ok(!('approved-ref' in args) && !('output' in args), 'Choose one mode');
   const previous = args['previous-run-id'];
   if (previous !== undefined) assert.match(previous, runId, 'Invalid previous run ID');
-  return verifyReport(args.report, Number(args['exit-code']), {pins, previous}).run.id;
+  const {run, attachment} = verifyReport(args.report, Number(args['exit-code']), {pins, previous});
+  const capture = attachment && {case_id: ids[1], sha256: attachment.sha256, size: attachment.size};
+  return {run_id: run.id, ...(capture && {capture})};
 }
 
 async function main() {
@@ -351,13 +399,14 @@ async function main() {
     'Supply --approved-ref SHA --output DIR for a browser run');
   const {output, result, receipt} = await pilotRun(args, pins);
   fs.mkdirSync(output);
+  fs.writeFileSync(path.join(output, captureFile), result.png, {flag: 'wx'});
   fs.writeFileSync(path.join(output, 'report.json'), result.raw, {flag: 'wx'});
   fs.writeFileSync(path.join(output, 'receipt.json'), JSON.stringify(receipt, null, 2) + '\n', {flag: 'wx'});
-  return receipt.run_id;
+  return {run_id: receipt.run_id};
 }
 
 try {
-  console.log(JSON.stringify({ok: true, ids, run_id: await main()}));
+  console.log(JSON.stringify({ok: true, ids, ...await main()}));
 } catch (error) {
   console.log(JSON.stringify({ok: false, error: error.message || String(error)}));
   process.exitCode = 1;

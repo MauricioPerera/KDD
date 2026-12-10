@@ -1,4 +1,5 @@
 import {execFileSync} from 'node:child_process';
+import {randomUUID} from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -29,7 +30,7 @@ const base = git('rev-parse', 'HEAD');
 git('switch', '-qc', 'review');
 fs.writeFileSync(path.join(repository, 'proposal.md'), 'Revision de prueba.\n');
 git('add', 'proposal.md');
-git('commit', '-qm', 'Candidato revisado');
+git('commit', '-qm', 'Candidato revisado ' + randomUUID());
 const ready = git('rev-parse', 'HEAD');
 const tree = git('rev-parse', 'HEAD^{tree}');
 git('commit', '--allow-empty', '-qm', 'Mismo arbol con revision pendiente');

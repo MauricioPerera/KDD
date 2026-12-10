@@ -194,6 +194,14 @@ window.switchView = function (viewName) {
   if (viewName === 'browser-evidence') loadBrowserEvidence();
 };
 
+function browserCapturesHtml(captures) {
+  if (!captures.length) return 'Sin adjuntos';
+  return captures.map(capture => `<figure class="browser-capture">
+    <img alt="Captura del caso" src="data:image/png;base64,${escapeHtml(capture.png_base64)}">
+    <figcaption><code>${escapeHtml(capture.sha256)}</code></figcaption>
+  </figure>`).join('');
+}
+
 function browserEvidenceHtml(data) {
   if (data.status === 'unavailable') return '<p>Paquete de Chromium pendiente de configuración.</p>';
   const rows = data.cases.map(item => `<tr>
@@ -201,7 +209,7 @@ function browserEvidenceHtml(data) {
     <td>${item.status === 'passed' ? 'PASS' : escapeHtml(item.status)}</td>
     <td>Intento ${escapeHtml(String(item.attempt + 1))}</td>
     <td>${escapeHtml(String(item.duration_ms))} ms</td>
-    <td>Sin adjuntos</td>
+    <td>${browserCapturesHtml(item.artifacts)}</td>
   </tr>`).join('');
   return `<p>Paquete local cotejado</p>
     <dl class="browser-evidence-meta">

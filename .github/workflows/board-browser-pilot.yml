@@ -20,7 +20,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
     env:
-      KDD_PILOT_APPROVED_REF: '467deac32c22b5df3d64275a0cfd4078ba4d06ac'
+      KDD_PILOT_APPROVED_REF: 'c09e636a7f270f60786f8b387c661935c62e4e06'
       KDD_PILOT_CHECKOUT_REF: ${{ github.event.pull_request.head.sha || github.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -111,6 +111,11 @@ jobs:
           node --test tools/kdd-board/browser-pilot/tests/evidence-browser.test.mjs |
             Tee-Object -FilePath (Join-Path $evidence 'visor.log')
           if ($LASTEXITCODE -ne 0) { throw 'A Board evidence viewer case failed' }
+
+          $env:KDD_CAPTURE_RUNS_DIR = $evidence
+          node --test tools/kdd-board/browser-pilot/tests/capture-live.test.mjs |
+            Tee-Object -FilePath (Join-Path $evidence 'capturas.log')
+          if ($LASTEXITCODE -ne 0) { throw 'A Chromium capture verification failed' }
 
           @{checkout = $checkout; approved_ref = $env:KDD_PILOT_APPROVED_REF;
             platform = $env:RUNNER_OS; passes = $passes; live_controls = 'passed'} |

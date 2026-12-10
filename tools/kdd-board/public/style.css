@@ -70,6 +70,9 @@
 }
 .browser-evidence-table thead { background: var(--bg-column); }
 .browser-evidence-table td { white-space: nowrap; }
+.browser-capture { margin: 0; }
+.browser-capture img { display: block; width: min(560px, 62vw); height: auto; }
+.browser-capture figcaption { margin-top: 0.5rem; overflow-wrap: anywhere; white-space: normal; }
 #git-evidence-result:not(:empty) { margin-top: .75rem; }
 
 * {
