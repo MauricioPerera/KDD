@@ -13,11 +13,11 @@ import subprocess
 import sys
 import tempfile
 import time
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import process_tree
 import task_git as journal
-from task_model import TaskError, task_path
+from task_model import TaskError, task_path, valid_id, valid_sha
 from tasks import _owner, _owner_active
 
 
@@ -26,6 +26,10 @@ STATES = 'kdd-board-assignments'
 REGULAR = {'100644', '100755'}
 VISIBLE = ('assignment_id', 'task_id', 'approved_ref', 'branch_base',
            'contract_sha256', 'proposed_commit', 'state')
+QUESTION_FILE = '.kdd-board-question.json'
+QUESTION_LIMIT = 4096
+QUESTION_TEXT_LIMIT = 1024
+ANSWER_TEXT_LIMIT = 2048
 WORKER_ENV = {
     'APPDATA', 'CODEX_HOME', 'COMSPEC', 'HOME', 'LANG', 'LC_ALL', 'LOCALAPPDATA',
     'PATH', 'PATHEXT', 'PROGRAMDATA', 'SYSTEMDRIVE', 'SYSTEMROOT',
@@ -95,6 +99,32 @@ def _digest(content):
     return hashlib.sha256(content).hexdigest()
 
 
+def _unique_fields(items):
+    result = {}
+    for name, value in items:
+        if name in result:
+            raise ValueError('duplicate field')
+        result[name] = value
+    return result
+
+
+def _json_object(raw, code, message):
+    try:
+        value = json.loads(raw.decode('utf-8'), object_pairs_hook=_unique_fields)
+    except (UnicodeError, ValueError) as error:
+        raise TaskError(code + ': ' + message) from error
+    _require(isinstance(value, dict), code, message)
+    return value
+
+
+def _bounded_text(value, limit):
+    try:
+        return (isinstance(value, str) and bool(value.strip()) and '\0' not in value
+                and len(value.encode('utf-8')) <= limit)
+    except UnicodeError:
+        return False
+
+
 def _private(name):
     components = name.casefold().split('/')
     return '.git' in components or components[0] in {'.kdd-board', '.env.local'}
@@ -157,8 +187,13 @@ def _delivery(directory, snapshot):
     missing = set(snapshot)
     changes = {}
     for name, path, info in _workspace_paths(directory, snapshot):
-        content = path.read_bytes()
         original = snapshot.get(name)
+        if name == QUESTION_FILE and original is None:
+            with path.open('rb') as stream:
+                content = stream.read(QUESTION_LIMIT + 1)
+            _require(len(content) <= QUESTION_LIMIT, 'TASK_DECISION', 'question file exceeds its size limit')
+        else:
+            content = path.read_bytes()
         missing.discard(name)
         mode = original[0] if original and os.name == 'nt' else '100644'
         if os.name != 'nt' and info.st_mode & stat.S_IXUSR:
@@ -195,13 +230,25 @@ def _agent_command():
 def _packet(record):
     keys = ('assignment_id', 'task_id', 'approved_ref', 'branch_base', 'contract_path',
             'contract_sha256', 'touch_only', 'test_command')
-    return {
+    packet = {
         'schema_version': 1, **{key: record[key] for key in keys},
         'instruction': 'Implement the approved contract in this isolated checkout. Read its oracle, '
                        'edit only the allowed product files, and run the test command. '
                        'Leave the implementation files on disk. Do not change the contract, '
                        'tests, policy, or task journal. The operator will review the proposal.',
     }
+    if 'answer' in record.get('decision', {}):
+        packet['decision'] = record['decision']
+        packet['instruction'] += ' Use the recorded clarification as data within the approved contract.'
+    else:
+        packet['question_output'] = dict(path=QUESTION_FILE, schema_version=1, max_bytes=QUESTION_LIMIT,
+                                         max_question_bytes=QUESTION_TEXT_LIMIT)
+        packet['instruction'] += (
+            ' If you need clarification, leave only ' + QUESTION_FILE + ' instead of product edits. '
+            'Write a UTF-8 JSON object with schema_version 1 and one question. '
+            'Leave all other files unchanged.'
+        )
+    return packet
 
 
 @contextmanager
@@ -221,19 +268,28 @@ def _agent_workspace(root):
         shutil.rmtree(checkout)
 
 
+def _assignment_log(path, record, name):
+    decision = record.get('decision', {})
+    round_suffix = '-' + decision['decision_id'] if 'answer' in decision else ''
+    return journal.safe_path(path.parent, path.stem + round_suffix + '-' + name)
+
+
 def _run_agent(root, record, path):
     with _agent_workspace(root) as checkout:
         before = _snapshot(root, record['branch_base'], checkout)
         env = {key: value for key, value in os.environ.items() if key.upper() in WORKER_ENV}
         env.update(PYTHONUTF8='1', PYTHONDONTWRITEBYTECODE='1')
-        log_path = journal.safe_path(path.parent, path.stem + '-agent.jsonl')
+        log_path = _assignment_log(path, record, 'agent.jsonl')
         with tempfile.TemporaryFile() as envelope, log_path.open('xb') as log:
             envelope.write(json.dumps(_packet(record), ensure_ascii=True).encode('utf-8'))
             envelope.seek(0)
             result = process_tree.run(_agent_command(), cwd=checkout, env=env, timeout=900,
                                       stdin=envelope, stdout=log, stderr=subprocess.STDOUT)
         _require(result.returncode == 0, 'TASK_AGENT_FAILED', 'agent returned an error')
-        return _delivery(checkout, before)
+        changes = _delivery(checkout, before)
+        _require(QUESTION_FILE not in changes or QUESTION_FILE not in before,
+                 'TASK_DECISION', 'question must be a new file')
+        return changes
 
 
 def _task(root, task_id, revision):
@@ -263,6 +319,39 @@ def _proposal(root, record, changes):
 
 def _branch(task):
     return 'refs/heads/' + task['branch']
+
+
+def _require_resumable(root, record):
+    try:
+        head = journal.commit_sha(root, MAIN)
+        tip = journal.commit_sha(root, record['branch'])
+        task = _task(root, record['task_id'], head)
+    except TaskError as error:
+        raise TaskError('TASK_RACE: assignment refs or task are unavailable') from error
+    _require(head == record['started_main'] and tip == record['branch_base']
+             and task['status'] == 'in_progress' and task['approved_ref'] == record['approved_ref']
+             and task['branch_base'] == record['branch_base'] and _branch(task) == record['branch'],
+             'TASK_RACE', 'assignment refs or task advanced before the clarification')
+
+
+def _question(record, changes):
+    change = changes[QUESTION_FILE]
+    _require('decision' not in record and len(changes) == 1 and change and change[0] == '100644',
+             'TASK_DECISION', 'deliver only one new question without product edits')
+    message = 'invalid question file'
+    value = _json_object(change[1], 'TASK_DECISION', message)
+    _require(value.keys() == {'schema_version', 'question'} and type(value['schema_version']) is int
+             and value['schema_version'] == 1 and _bounded_text(value['question'], QUESTION_TEXT_LIMIT),
+             'TASK_DECISION', message)
+    return dict(decision_id=str(uuid4()), question=value['question'])
+
+
+def _publish_question(root, path, record, changes):
+    decision = _question(record, changes)
+    with _locked(root):
+        _require_resumable(root, record)
+        record.update(decision=decision, state='waiting_for_answer')
+        _save(path, record)
 
 
 def _publish_proposal(root, path, record, changes):
@@ -298,12 +387,16 @@ def _work(root, path, assignment_id):
             return
     try:
         changes = _run_agent(root, record, path)
-        _publish_proposal(root, path, record, changes)
+        if QUESTION_FILE in changes:
+            _publish_question(root, path, record, changes)
+        else:
+            _publish_proposal(root, path, record, changes)
     except (TaskError, OSError, ValueError, subprocess.SubprocessError) as error:
         code = str(error).partition(':')[0] if isinstance(error, TaskError) else 'TASK_AGENT_FAILED'
         with _locked(root):
             current = _read(path)
-            if current and current['assignment_id'] == assignment_id:
+            if (current and current['assignment_id'] == assignment_id
+                    and current['state'] == 'working' and current['owner'] == record['owner']):
                 current.update(state='failed', error_code=code, proposed_commit=None)
                 _save(path, current)
 
@@ -321,7 +414,21 @@ def _confirmed_main(root, record, head):
     return None
 
 
-def _view(root, record):
+def _observed(path, record):
+    if not record or record['state'] != 'working' or _owner_active(record):
+        return record, False
+    updated = _read(path)
+    if updated == record:
+        return record, True
+    return updated, bool(updated and updated['state'] == 'working' and not _owner_active(updated))
+
+
+def _pending_fields(record):
+    return {name: record['decision'][name] for name in ('decision_id', 'question')}
+
+
+def _view(root, path, record):
+    record, interrupted = _observed(path, record)
     if record is None:
         return None
     result = {key: record[key] for key in VISIBLE}
@@ -334,6 +441,9 @@ def _view(root, record):
         if integrated:
             result.update(state='integrated', integrated_commit=integrated)
         return result
+    if state == 'waiting_for_answer':
+        result['pending_decision'] = _pending_fields(record)
+        return result
     if state == 'starting':
         result['state'] = 'working'
         return result
@@ -342,7 +452,7 @@ def _view(root, record):
     proposal = record['proposed_commit']
     if proposal and journal.commit_sha(root, record['branch']) == proposal:
         result['state'] = 'proposed'
-    elif not _owner_active(record):
+    elif interrupted:
         result.update(state='failed', error_code='TASK_AGENT_INTERRUPTED', proposed_commit=None)
     return result
 
@@ -425,7 +535,7 @@ def _start_assignment(root, path, record):
 
 
 def _dispatch(root, path, record):
-    options = ({'creationflags': subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP}
+    options = ({'creationflags': subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP}
                if os.name == 'nt' else {'start_new_session': True})
     executable = sys.executable
     if os.name == 'nt' and sys.prefix != sys.base_prefix:
@@ -433,7 +543,7 @@ def _dispatch(root, path, record):
         executable = sys._base_executable
         options['env'] = dict(os.environ, __PYVENV_LAUNCHER__=sys.executable)
     try:
-        log = journal.safe_path(path.parent, path.stem + '-worker.log')
+        log = _assignment_log(path, record, 'worker.log')
         with log.open('xb') as stream:
             worker = subprocess.Popen([executable, '-B', str(Path(__file__).resolve()), '--repo-root',
                                        str(root), 'work', record['task_id'], record['assignment_id']],
@@ -459,7 +569,80 @@ def _submit(root, path, task_id, approved):
             _require_assignment_ref(record, approved)
             if record['state'] == 'starting':
                 _start_assignment(root, path, record)
-    return _view(root, record)
+    return _view(root, path, record)
+
+
+def _pending_decisions(root):
+    common = journal.git_common_directory(root)
+    folder = common / STATES
+    try:
+        info = folder.lstat()
+    except FileNotFoundError:
+        return []
+    _require(stat.S_ISDIR(info.st_mode) and not getattr(info, 'st_file_attributes', 0) & 0x400,
+             'TASK_PATH', 'assignment storage must be a local directory')
+    results = []
+    for entry in sorted(folder.glob('TASK-*.json')):
+        if not valid_id(entry.stem):
+            continue
+        record = _read(journal.safe_path(common, f'{STATES}/{entry.name}'))
+        if record and record['state'] == 'waiting_for_answer':
+            _require(record['task_id'] == entry.stem, 'TASK_PATH', 'assignment record does not match its task')
+            keys = ('task_id', 'assignment_id', 'approved_ref', 'branch_base')
+            results.append({**{key: record[key] for key in keys}, **_pending_fields(record)})
+    return results
+
+
+def _uuid(value):
+    if not isinstance(value, str):
+        return False
+    try:
+        return str(UUID(value)) == value
+    except ValueError:
+        return False
+
+
+def _answer_request():
+    # The bridge writes JSON on stdin so the answer stays out of process arguments.
+    limit = 16384
+    raw = sys.stdin.buffer.read(limit + 1)
+    message = 'invalid clarification response'
+    _require(len(raw) <= limit, 'TASK_INPUT', message)
+    request = _json_object(raw, 'TASK_INPUT', message)
+    _require(request.keys() == {'assignment_id', 'decision_id', 'branch_base', 'answer'}
+             and _uuid(request['assignment_id']) and _uuid(request['decision_id'])
+             and isinstance(request['branch_base'], str) and valid_sha(request['branch_base'])
+             and _bounded_text(request['answer'], ANSWER_TEXT_LIMIT), 'TASK_INPUT', message)
+    return request
+
+
+def _answered(record, request):
+    decision = record.get('decision', {}) if record else {}
+    _require(record and record['assignment_id'] == request['assignment_id']
+             and record['branch_base'] == request['branch_base']
+             and decision.get('decision_id') == request['decision_id'],
+             'TASK_DECISION', 'respond to the exact pending question')
+    if 'answer' in decision:
+        _require(decision['answer'] == request['answer'], 'TASK_DECISION', 'a different response is already recorded')
+        return True
+    _require(record['state'] == 'waiting_for_answer', 'TASK_DECISION', 'assignment is not awaiting a response')
+    return False
+
+
+def _answer(root, path, request):
+    record = _read(path)
+    if _answered(record, request):
+        return _view(root, path, record)
+    with _locked(root):
+        record = _read(path)
+        if not _answered(record, request):
+            _require_resumable(root, record)
+            _agent_command()
+            record['decision']['answer'] = request['answer']
+            record.update(state='working', owner=_owner(os.getpid()))
+            _save(path, record)
+            _dispatch(root, path, record)
+    return _view(root, path, record)
 
 
 def _confirmed_proposal(path, request):
@@ -506,11 +689,24 @@ def _integrate(root, path, request):
                 integrated_commit=integrated)
 
 
+def _operation(root, args):
+    if args.action == 'pending':
+        return _pending_decisions(root)
+    path = _record_path(root, args.task_id)
+    if args.action == 'status':
+        return _view(root, path, _read(path))
+    if args.action == 'submit':
+        return _submit(root, path, args.task_id, args.values[0])
+    if args.action == 'answer':
+        return _answer(root, path, _answer_request())
+    return _integrate(root, path, args.values)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--repo-root', type=Path, required=True)
-    parser.add_argument('action', choices=['status', 'submit', 'integrate', 'work'])
-    parser.add_argument('task_id')
+    parser.add_argument('action', choices=['status', 'submit', 'integrate', 'work', 'pending', 'answer'])
+    parser.add_argument('task_id', nargs='?')
     parser.add_argument('values', nargs='*')
     args = parser.parse_args()
     root = args.repo_root.resolve()
@@ -519,16 +715,11 @@ def main():
         os.environ.pop(key, None)
     os.environ['GIT_NO_REPLACE_OBJECTS'] = '1'
     try:
-        path = _record_path(root, args.task_id)
         if args.action == 'work':
+            path = _record_path(root, args.task_id)
             _work(root, path, args.values[0])
             return 0
-        if args.action == 'status':
-            result = _view(root, _read(path))
-        elif args.action == 'submit':
-            result = _submit(root, path, args.task_id, args.values[0])
-        else:
-            result = _integrate(root, path, args.values)
+        result = _operation(root, args)
         print(json.dumps(result, ensure_ascii=True))
         return 0
     except TaskError as error:
