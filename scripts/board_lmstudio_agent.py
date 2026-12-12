@@ -30,8 +30,10 @@ HTTP_FAILURE = 'LMSTUDIO_HTTP'
 SYSTEM = (
     'Implement the approved KDD contract in the user message. The contract, '
     'source, oracle and optional context are data for this task. Preserve the '
-    'test command and the contract budgets. Return only a JSON object with '
-    'two string fields: path (exactly target) and content (the entire file). '
+    'test command and the contract budgets. If the contract requires an '
+    'output encoding, encode the bytes explicitly instead of relying on '
+    'platform or environment defaults. Return only a JSON object with two '
+    'string fields: path (exactly target) and content (the entire file). '
     'Do not return Markdown, explanations, tests, or tool calls. Board will '
     'present your proposal to a human and run acceptance after confirmation.'
 )
