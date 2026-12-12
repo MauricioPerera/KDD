@@ -1,0 +1,30 @@
+{
+  "task": "TASK-008",
+  "assignment_id": "4f45e966-8fdb-4805-84d3-18af46812516",
+  "proposed": "d0a029e4123271cce6309f9e5ebb0c937a53bab8",
+  "integrated": "925db686b8764ed6e1eeece6388aedd85a4f801e",
+  "closed": "518db23309a1c2a446f2fc1dbe4606efdf0aeb2a",
+  "run_id": "0d8f0ec2-c276-4e06-a76b-8dff2c3eec95",
+  "passes": 2,
+  "obligations": [
+    "budget",
+    "dependencies",
+    "forbids",
+    "invariants",
+    "oracle-execution",
+    "signature"
+  ],
+  "unique_cases_per_pass": 12,
+  "executions_per_pass": 72,
+  "case_ids_sha256": "952cf4482edd28bec5895599ba644e0b1ea7d99207c91c693371128a7845736f",
+  "receipt_path": "docs/task-evidence/TASK-008-925db686b8764ed6e1eeece6388aedd85a4f801e.json",
+  "receipt_sha256": "a89ee278dc67e746a4cf5840ca04a1527f75bd72be20877cb1d64aae11801d15",
+  "first_parent_commits_after_start": [
+    "925db686b8764ed6e1eeece6388aedd85a4f801e",
+    "518db23309a1c2a446f2fc1dbe4606efdf0aeb2a"
+  ],
+  "replay_used_same_run": true,
+  "arm": "B",
+  "integration_started_utc": "2026-12-12T19:04:45.363357+00:00",
+  "verified_at_utc": "2026-12-12T19:05:32.993725+00:00"
+}

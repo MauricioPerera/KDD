@@ -107,3 +107,8 @@ El [piloto con MCP Events](../docs/reports/KDD-MCP-EVENTS-IMPACTO.md) mide
 la coordinación entre máquinas con el mismo cambio y encargo de revisión.
 En el mismo piloto se verificó [reanudar el hilo y reconocer una reentrega](../docs/reports/KDD-MCP-EVENTS-IMPACTO.md#recuperación-del-orquestador-tras-un-reinicio)
 tras reiniciar el proceso que conserva el estado.
+
+El [piloto local con Inkling](../docs/reports/KDD-INKLING-ENCARGOS-ATOMICOS.md)
+compara un encargo compacto con tres tramos verificables sobre el mismo
+baseline. Registra intentos, tokens y tiempo hasta el cierre aceptado, con
+confirmación humana del SHA y dos pasadas sobre el commit integrado.

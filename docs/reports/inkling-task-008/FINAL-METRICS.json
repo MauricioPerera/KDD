@@ -1,0 +1,22 @@
+{
+  "accepted_arm": "B",
+  "chromium_or_hosted_ci": "outside this experiment",
+  "native_acceptance_platform": "Windows",
+  "commit": "925db686b8764ed6e1eeece6388aedd85a4f801e",
+  "closure": "518db23309a1c2a446f2fc1dbe4606efdf0aeb2a",
+  "proposal_seconds": 329.52,
+  "integration_to_verified_seconds": 47.63,
+  "human_wait_excluded_from_these_durations": true,
+  "codex_standard_api_usd_through_proposal_checkpoint": "2.2213320",
+  "codex_tail_and_closure": {
+    "input_no_cache": 8065,
+    "cached_input": 2606336,
+    "cache_write": 0,
+    "output": 4099,
+    "responses": 10,
+    "standard_api_usd": "0.3177536"
+  },
+  "whole_benchmark_standard_api_usd_through_cutoff": "2.5390856",
+  "cost_cutoff": "2026-12-12T19:05:57.644Z",
+  "comparison_at_accepted_outcome_available": false
+}
