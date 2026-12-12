@@ -1,0 +1,31 @@
+{
+  "status": "available",
+  "task_id": "TASK-008",
+  "observed_commit": "518db23309a1c2a446f2fc1dbe4606efdf0aeb2a",
+  "approved_ref": "60e90662ea3994f0067b3a69fa851eea88920782",
+  "tested_commit": "925db686b8764ed6e1eeece6388aedd85a4f801e",
+  "artifact": {
+    "path": "docs/task-evidence/TASK-008-925db686b8764ed6e1eeece6388aedd85a4f801e.json",
+    "sha256": "a89ee278dc67e746a4cf5840ca04a1527f75bd72be20877cb1d64aae11801d15"
+  },
+  "receipt": {
+    "version": 2,
+    "runner": "unittest",
+    "total": 12,
+    "granularity": "file",
+    "files": [
+      {
+        "path": "tests/test_regbank_run_list.py",
+        "executed": 12,
+        "ok": true,
+        "skipped": 0
+      }
+    ]
+  },
+  "acceptance": {
+    "policy": "run-list-acceptance.json",
+    "policy_sha256": "f371c1e6ce1ba9c663677be9df3c42d030a4f4952b3b8db5d53e3e9ed4eb15f1",
+    "passes": 2,
+    "checks": 6
+  }
+}

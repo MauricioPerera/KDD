@@ -1,0 +1,16 @@
+{
+  "assignment_id": "4f45e966-8fdb-4805-84d3-18af46812516",
+  "proposed_commit": "d0a029e4123271cce6309f9e5ebb0c937a53bab8",
+  "integrated_commit": "925db686b8764ed6e1eeece6388aedd85a4f801e",
+  "acceptance": {
+    "tested_commit": "925db686b8764ed6e1eeece6388aedd85a4f801e",
+    "approved_ref": "60e90662ea3994f0067b3a69fa851eea88920782",
+    "closed_commit": "518db23309a1c2a446f2fc1dbe4606efdf0aeb2a",
+    "receipt_sha256": "a89ee278dc67e746a4cf5840ca04a1527f75bd72be20877cb1d64aae11801d15",
+    "state": "done",
+    "task_id": "TASK-008",
+    "run_id": "0d8f0ec2-c276-4e06-a76b-8dff2c3eec95",
+    "observed_commit": "518db23309a1c2a446f2fc1dbe4606efdf0aeb2a",
+    "requires_acceptance": true
+  }
+}

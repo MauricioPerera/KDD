@@ -1,0 +1,150 @@
+{
+  "acceptance": {
+    "approved_ref": "60e90662ea3994f0067b3a69fa851eea88920782",
+    "checks": [
+      {
+        "contract": "knowledge/contracts/regbank-run-list.md",
+        "obligation": "oracle-execution",
+        "passes": [
+          {
+            "case_ids_sha256": "952cf4482edd28bec5895599ba644e0b1ea7d99207c91c693371128a7845736f",
+            "executed": 12,
+            "iteration": 1,
+            "output_sha256": "41a36a48d15585110a7eacbb392bae0ca839d7d3a890eb55d5be301b753be85d"
+          },
+          {
+            "case_ids_sha256": "952cf4482edd28bec5895599ba644e0b1ea7d99207c91c693371128a7845736f",
+            "executed": 12,
+            "iteration": 2,
+            "output_sha256": "0f8d60352cc37ab8a25ad30816b8baa496c86475e9f226cb2fe41cc4106b7706"
+          }
+        ]
+      },
+      {
+        "contract": "knowledge/contracts/regbank-run-list.md",
+        "obligation": "budget",
+        "passes": [
+          {
+            "case_ids_sha256": "952cf4482edd28bec5895599ba644e0b1ea7d99207c91c693371128a7845736f",
+            "executed": 12,
+            "iteration": 1,
+            "output_sha256": "8ce308e786e25fe60b1e3f0450380221af1c3e18c5e42ba5eb12a8bd9a646036"
+          },
+          {
+            "case_ids_sha256": "952cf4482edd28bec5895599ba644e0b1ea7d99207c91c693371128a7845736f",
+            "executed": 12,
+            "iteration": 2,
+            "output_sha256": "9659a83cdfe82af8acfab28d5712c751fd8f2f71a0e503633d9a1b9f0d89bf23"
+          }
+        ]
+      },
+      {
+        "contract": "knowledge/contracts/regbank-run-list.md",
+        "obligation": "dependencies",
+        "passes": [
+          {
+            "case_ids_sha256": "952cf4482edd28bec5895599ba644e0b1ea7d99207c91c693371128a7845736f",
+            "executed": 12,
+            "iteration": 1,
+            "output_sha256": "7dd4f95875e976d54563824dae9f944c453f21a6b2ef85f44d53ee47ff5b3a74"
+          },
+          {
+            "case_ids_sha256": "952cf4482edd28bec5895599ba644e0b1ea7d99207c91c693371128a7845736f",
+            "executed": 12,
+            "iteration": 2,
+            "output_sha256": "ecc0eb7cf9b45917e132bef24caff5f07b2cf02aa4034136e2b03f2b12d30903"
+          }
+        ]
+      },
+      {
+        "contract": "knowledge/contracts/regbank-run-list.md",
+        "obligation": "forbids",
+        "passes": [
+          {
+            "case_ids_sha256": "952cf4482edd28bec5895599ba644e0b1ea7d99207c91c693371128a7845736f",
+            "executed": 12,
+            "iteration": 1,
+            "output_sha256": "df488316555adb39506b6b43ccb2e9c77efff1ec33f1c1dc34309cbb1345a023"
+          },
+          {
+            "case_ids_sha256": "952cf4482edd28bec5895599ba644e0b1ea7d99207c91c693371128a7845736f",
+            "executed": 12,
+            "iteration": 2,
+            "output_sha256": "c28d0f9eb4266d33957b7f0b878480cc0deac5978151530bdb1835d240ef821b"
+          }
+        ]
+      },
+      {
+        "contract": "knowledge/contracts/regbank-run-list.md",
+        "obligation": "invariants",
+        "passes": [
+          {
+            "case_ids_sha256": "952cf4482edd28bec5895599ba644e0b1ea7d99207c91c693371128a7845736f",
+            "executed": 12,
+            "iteration": 1,
+            "output_sha256": "e1f2a845608feb5d20eb03318aa6f976f3e7682d75d09ab2a09247e8b4a3aa68"
+          },
+          {
+            "case_ids_sha256": "952cf4482edd28bec5895599ba644e0b1ea7d99207c91c693371128a7845736f",
+            "executed": 12,
+            "iteration": 2,
+            "output_sha256": "fb8fcbd61e5ecb1d7b9efd6685d57a7d57d5903fc76a70c2611ba9be7070c3f7"
+          }
+        ]
+      },
+      {
+        "contract": "knowledge/contracts/regbank-run-list.md",
+        "obligation": "signature",
+        "passes": [
+          {
+            "case_ids_sha256": "952cf4482edd28bec5895599ba644e0b1ea7d99207c91c693371128a7845736f",
+            "executed": 12,
+            "iteration": 1,
+            "output_sha256": "f4c21419bcb9341640c3de1b6cf17f744b065029b118863350f00c1818ee0143"
+          },
+          {
+            "case_ids_sha256": "952cf4482edd28bec5895599ba644e0b1ea7d99207c91c693371128a7845736f",
+            "executed": 12,
+            "iteration": 2,
+            "output_sha256": "6a9c2331d5cd70f8e33ee797cd0f382a2c45bf3f0bc1083cbf635e0a8c9fa5c6"
+          }
+        ]
+      }
+    ],
+    "policy": "run-list-acceptance.json",
+    "policy_sha256": "f371c1e6ce1ba9c663677be9df3c42d030a4f4952b3b8db5d53e3e9ed4eb15f1",
+    "tested_commit": "925db686b8764ed6e1eeece6388aedd85a4f801e"
+  },
+  "approved_ref": "60e90662ea3994f0067b3a69fa851eea88920782",
+  "branch_tip": "d0a029e4123271cce6309f9e5ebb0c937a53bab8",
+  "command": "python -m unittest tests/test_regbank_run_list.py",
+  "contract_sha256": "ce9b4f26e1bc5f2625d5aecdd1d6f237f7dd44e3edf09532bc39ddbcce7e23e6",
+  "exit_code": 0,
+  "oracle_results": {
+    "tests/test_regbank_run_list.py": {
+      "executed": 12,
+      "ok": true,
+      "skipped": 0
+    }
+  },
+  "oracle_sha256": "2a7216fdda03768a7806cdd3ec6d25713bce86262d32b4fa9e0915a315711e08",
+  "output_sha256": "0f8d60352cc37ab8a25ad30816b8baa496c86475e9f226cb2fe41cc4106b7706",
+  "passed_tests": 12,
+  "perimeter": {
+    "approved_ref": "60e90662ea3994f0067b3a69fa851eea88920782",
+    "branch_base": "17efc39ed893ec66d5fddfe0235bb7869a009635",
+    "branch_tip": "d0a029e4123271cce6309f9e5ebb0c937a53bab8",
+    "paths": [
+      "scripts/regbank_run_list.py"
+    ],
+    "schema_version": 1,
+    "tested_commit": "925db686b8764ed6e1eeece6388aedd85a4f801e"
+  },
+  "runner": "unittest",
+  "schema_version": 2,
+  "stderr": "............\n----------------------------------------------------------------------\nRan 12 tests in 2.385s\n\nOK\n",
+  "stdout": "",
+  "target_sha256": "78a3ccfd39fee5eb26b1c39b69128e91dac08d108fda88420a3be61d68622220",
+  "task_id": "TASK-008",
+  "tested_commit": "925db686b8764ed6e1eeece6388aedd85a4f801e"
+}

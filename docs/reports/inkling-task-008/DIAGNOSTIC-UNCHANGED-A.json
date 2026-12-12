@@ -1,0 +1,33 @@
+[
+  {
+    "attempt": 1,
+    "sha256": "3b37e10fd61e874e99db1f3ca3149c45f9405f1216dde58a3d903355caa88fd2",
+    "exit_code": 1,
+    "result": [
+      "FAIL: test_kdd_reports_measurement_for_target_functions (tests.test_regbank_run_list.SavedRunListPolicyTests.test_kdd_reports_measurement_for_target_functions)",
+      "FAIL: test_real_connection_binds_case_and_limit_and_uses_readonly_uri (tests.test_regbank_run_list.SavedRunListTests.test_real_connection_binds_case_and_limit_and_uses_readonly_uri)",
+      "Ran 12 tests in 2.458s",
+      "FAILED (failures=2)"
+    ]
+  },
+  {
+    "attempt": 2,
+    "sha256": "32ac638c44eaeed94a03f0be7ec2dfb0b5d8b8600ee4948aa077e88a9af6a25b",
+    "exit_code": 1,
+    "result": [
+      "FAIL: test_kdd_reports_measurement_for_target_functions (tests.test_regbank_run_list.SavedRunListPolicyTests.test_kdd_reports_measurement_for_target_functions)",
+      "FAIL: test_corrupt_selected_result_fails_without_partial_stdout (tests.test_regbank_run_list.SavedRunListTests.test_corrupt_selected_result_fails_without_partial_stdout) (malformed='{')",
+      "FAIL: test_default_and_maximum_limit (tests.test_regbank_run_list.SavedRunListTests.test_default_and_maximum_limit) (expected=20)",
+      "FAIL: test_default_and_maximum_limit (tests.test_regbank_run_list.SavedRunListTests.test_default_and_maximum_limit) (expected=100)",
+      "FAIL: test_distinguishes_binary_from_case_insensitive_order (tests.test_regbank_run_list.SavedRunListTests.test_distinguishes_binary_from_case_insensitive_order)",
+      "FAIL: test_exact_case_binary_order_and_saved_fields (tests.test_regbank_run_list.SavedRunListTests.test_exact_case_binary_order_and_saved_fields)",
+      "FAIL: test_limit_applies_after_filter_and_sort (tests.test_regbank_run_list.SavedRunListTests.test_limit_applies_after_filter_and_sort)",
+      "FAIL: test_real_connection_binds_case_and_limit_and_uses_readonly_uri (tests.test_regbank_run_list.SavedRunListTests.test_real_connection_binds_case_and_limit_and_uses_readonly_uri)",
+      "FAIL: test_returns_persisted_verdict_for_selected_case_only (tests.test_regbank_run_list.SavedRunListTests.test_returns_persisted_verdict_for_selected_case_only)",
+      "FAIL: test_unknown_and_empty_case_return_empty_array (tests.test_regbank_run_list.SavedRunListTests.test_unknown_and_empty_case_return_empty_array) (case='inexistente')",
+      "FAIL: test_unknown_and_empty_case_return_empty_array (tests.test_regbank_run_list.SavedRunListTests.test_unknown_and_empty_case_return_empty_array) (case='vac\u00edo')",
+      "Ran 12 tests in 2.378s",
+      "FAILED (failures=11)"
+    ]
+  }
+]

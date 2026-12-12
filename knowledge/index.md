@@ -11,6 +11,7 @@ Bienvenido a la base de conocimiento del proyecto. El formato de los nodos está
 - [Recuperación del estado de encargos de Board](./contracts/board-assignment-state-recovery.md)
 - [Adaptador local de LM Studio](./contracts/board-lmstudio-agent.md)
 - [Aceptacion desde Board con LM Studio](./contracts/board-lmstudio-acceptance.md)
+- [Piloto de encargos atómicos con Inkling](../docs/reports/KDD-INKLING-ENCARGOS-ATOMICOS.md)
 - [Piloto de Lean para el cierre con aceptación de Board](../docs/reports/KDD-LEAN-BOARD-PILOTO.md)
 - [Lecciones del banco de regresiones web](../docs/reports/KDD-BANCO-REGRESIONES-LECCIONES.md)
 - [Delegación efímera con Goldfish](./delegacion-efimera-goldfish.md)
