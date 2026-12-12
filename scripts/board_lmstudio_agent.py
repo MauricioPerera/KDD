@@ -175,7 +175,7 @@ def _post(options, data):
     }
     # Inkling may consume its entire output budget before returning a proposal.
     if options.model == INKLING:
-        payload['reasoning_effort'] = 'low'
+        payload['reasoning_effort'] = 'minimal'
     body = json.dumps(payload, ensure_ascii=False).encode('utf-8')
     connection = http.client.HTTPConnection('127.0.0.1', options.port, timeout=HTTP_TIMEOUT)
     try:
