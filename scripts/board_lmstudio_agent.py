@@ -22,6 +22,7 @@ BOARD_ARGS = (
 INPUT_LIMIT = 64 * 1024
 RESPONSE_LIMIT = 512 * 1024
 HTTP_TIMEOUT = 780
+INKLING = 'thinkingmachines/inkling-2-mini'
 MAX_TOKENS = 4096
 INVALID_INPUT = 'LMSTUDIO_INPUT'
 INVALID_RESPONSE = 'LMSTUDIO_RESPONSE'
@@ -163,13 +164,17 @@ def _package(root, packet, options):
 
 
 def _post(options, data):
-    body = json.dumps({
+    payload = {
         'model': options.model, 'temperature': 0, 'stream': False, 'max_tokens': MAX_TOKENS,
         'messages': [
             {'role': 'system', 'content': SYSTEM},
             {'role': 'user', 'content': json.dumps(data, ensure_ascii=False)},
         ],
-    }, ensure_ascii=False).encode('utf-8')
+    }
+    # Inkling may consume its entire output budget before returning a proposal.
+    if options.model == INKLING:
+        payload['reasoning_effort'] = 'low'
+    body = json.dumps(payload, ensure_ascii=False).encode('utf-8')
     connection = http.client.HTTPConnection('127.0.0.1', options.port, timeout=HTTP_TIMEOUT)
     try:
         connection.request('POST', '/v1/chat/completions', body, {'Content-Type': 'application/json'})
@@ -188,7 +193,8 @@ def _assistant_content(raw, model):
     choices = envelope.get('choices')
     _require(isinstance(choices, list) and len(choices) == 1, INVALID_RESPONSE)
     selected = choices[0]
-    _require(isinstance(selected, dict) and selected.get('finish_reason') == 'stop', INVALID_RESPONSE)
+    _require(isinstance(selected, dict), INVALID_RESPONSE)
+    _require(selected.get('finish_reason') == 'stop', INVALID_RESPONSE + ': incomplete completion')
     message = selected.get('message')
     _require(isinstance(message, dict) and message.get('role') == 'assistant', INVALID_RESPONSE)
     _require(not message.get('tool_calls') and not message.get('function_call'), INVALID_RESPONSE)
