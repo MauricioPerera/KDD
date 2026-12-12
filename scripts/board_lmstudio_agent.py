@@ -176,6 +176,7 @@ def _post(options, data):
     # Inkling may consume its entire output budget before returning a proposal.
     if options.model == INKLING:
         payload['reasoning_effort'] = 'minimal'
+        payload['temperature'] = 0.2
     body = json.dumps(payload, ensure_ascii=False).encode('utf-8')
     connection = http.client.HTTPConnection('127.0.0.1', options.port, timeout=HTTP_TIMEOUT)
     try:
@@ -196,7 +197,9 @@ def _assistant_content(raw, model):
     _require(isinstance(choices, list) and len(choices) == 1, INVALID_RESPONSE)
     selected = choices[0]
     _require(isinstance(selected, dict), INVALID_RESPONSE)
-    _require(selected.get('finish_reason') == 'stop', INVALID_RESPONSE + ': incomplete completion')
+    reason = selected.get('finish_reason')
+    _require(reason != 'length', INVALID_RESPONSE + ': output token limit reached')
+    _require(reason == 'stop', INVALID_RESPONSE + ': incomplete completion')
     message = selected.get('message')
     _require(isinstance(message, dict) and message.get('role') == 'assistant', INVALID_RESPONSE)
     _require(not message.get('tool_calls') and not message.get('function_call'), INVALID_RESPONSE)
