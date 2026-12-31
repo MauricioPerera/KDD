@@ -209,6 +209,8 @@ def main():
     record_ids = names[:1] == ['--record-ids']
     if record_ids:
         names = names[1:]
+    # Capture what this process received, before importing the selected tests.
+    suite_args = list(names)
     sys.path.insert(0, root)
     suite = load_suite(names, Path(root).resolve())
     recorder = partial(IdentifiedResult, root=Path(root).resolve()) if record_ids else RecordedResult
@@ -216,7 +218,7 @@ def main():
     ok = result.wasSuccessful() and not result.skipped and not result.expectedFailures
     for item in result.files.values():
         item['ok'] = bool(ok)
-    evidence = {'files': result.files}
+    evidence = {'files': result.files, 'suite_args': suite_args}
     if record_ids:
         evidence['case_ids'] = result.case_ids
     Path(output).write_text(json.dumps(evidence), encoding='utf-8')

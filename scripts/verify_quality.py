@@ -524,12 +524,27 @@ def _approved_module(root, commit, path, content, label):
         yield module
 
 
+def _profile_uses_inventory(root, commit, policy, approved):
+    contracts = {entry['contract'] for profile in ('oracle_reviews', 'required_controls')
+                 for entry in policy.get(profile, ())}
+    if not contracts:
+        return False
+    path = 'scripts/validate_contracts.py'
+    with _approved_module(root, commit, path, approved[path], 'contract parser') as parser:
+        for name in sorted(contracts):
+            metadata, _ = parser.parse_frontmatter(approved[name].decode('utf-8'))
+            if not isinstance(metadata, dict):
+                raise Rejected('Invalid approved profile contract: ' + name)
+            if 'oracle_files' in metadata:
+                return True
+    return False
+
+
 def _profile_exact_paths(root, commit, policy, approved):
-    # Legacy profiles may have no inventory helper. An inventoried contract
-    # without a protected helper is still rejected by the isolated runners.
-    if TASK_INVENTORY_MODULE not in policy['protected']:
-        return set()
-    if not ('oracle_reviews' in policy or 'required_controls' in policy):
+    # The isolated runners still reject an inventory without a protected helper.
+    # Merely protecting an older helper must not require it to support binary data.
+    if TASK_INVENTORY_MODULE not in policy['protected'] or not _profile_uses_inventory(
+            root, commit, policy, approved):
         return set()
     with _approved_module(root, commit, TASK_INVENTORY_MODULE, approved[TASK_INVENTORY_MODULE],
                           'inventory helper') as inventory:

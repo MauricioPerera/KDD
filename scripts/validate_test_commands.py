@@ -280,6 +280,7 @@ def run_all(contracts_dir, repo_root, timeout=600, deduplicate=False, workers=1,
         if 'oracle_metadata' in item:
             results[-1].update(executed_tests=ran['executed_tests'],
                                runner=item['oracle_metadata'].get('test_runner'),
+                               instrumented_argv=ran.get('instrumented_argv'),
                                runner_evidence=ran.get('evidence'))
         if record_ids:
             results[-1]['case_ids'] = ran.get('case_ids')

@@ -713,9 +713,11 @@ jobs:
         run: python -I "$KDD_TRUSTED_BUNDLE/trusted_ci.py" commands --repo-root . --contracts-dir "$KDD_CONTRACTS_DIR" --timeout 600 --deduplicate --workers "$KDD_CONTRACT_WORKERS" --report-dir "$RUNNER_TEMP/kdd-command-reports" --exclusive-commands-json "$KDD_EXCLUSIVE_CONTRACT_COMMANDS"
 
       - name: Verify approved oracle execution evidence
+        id: oracle-evidence
         if: ${{ matrix.role != 'win_suite' }}
         shell: python -I {0}
         run: |
+          import hashlib
           import io
           import json
           import os
@@ -813,6 +815,12 @@ jobs:
               runner, names, required = command_selection(metadata)
               if _invocation(metadata, root) != (runner, names, required):
                   raise ValueError('runtime selection differs from the approved command')
+              # Files alone cannot distinguish a module from one class in it.
+              if runner == 'python-unittest' and row['runner_evidence'].get('suite_args') != names:
+                  raise ValueError('unittest received a different selection')
+              argv = row['instrumented_argv']
+              if not isinstance(argv, list) or not argv or not all(isinstance(arg, str) for arg in argv):
+                  raise ValueError('missing instrumented argument vector')
               expected = {str((root / name).resolve()) for name in required}
               sources = row['runner_evidence']['files']
               if not isinstance(sources, dict) or set(sources) != expected or len(expected) != len(required):
@@ -823,7 +831,7 @@ jobs:
                           or type(item.get('executed')) is not int or item['executed'] < 1):
                       raise ValueError('failed, omitted or empty oracle: ' + ascii(source))
                   total += item['executed']
-              return total
+              return total, dict(runner=runner, names=names, argv=argv)
 
           reports = list((temporary / 'kdd-command-reports').glob('evidence-*.json'))
           if len(reports) != 1 or reports[0].resolve().is_relative_to(root):
@@ -846,7 +854,7 @@ jobs:
           if (not rows or len(rows) != len(report['results'])
                   or type(report.get('contracts')) is not int or len(rows) != report['contracts']):
               raise SystemExit('ORACLE_RUNTIME: missing or duplicate results for ' + runtime)
-          managed = 0
+          launches = []
           for path, metadata in approved_contracts():
               row = rows.pop(path, None)
               error = 'ORACLE_RUNTIME: ' + runtime + ' / ' + path.name + ': '
@@ -859,15 +867,84 @@ jobs:
               if 'oracle_execution.py' not in manifest['files'] or row.get('runner') != metadata['test_runner']:
                   raise SystemExit(error + 'review and update KDD_TRUSTED_RUNTIME_REF for managed oracles')
               try:
-                  count = verified_count(metadata, row)
+                  count, launch = verified_count(metadata, row)
                   if type(row.get('executed_tests')) is not int or row['executed_tests'] != count or count < 1:
                       raise ValueError('inconsistent executed test count')
               except (AttributeError, KeyError, TypeError, ValueError) as exc:
                   raise SystemExit(error + 'invalid runner evidence: ' + str(exc))
-              managed += 1
+              launches.append(launch)
           if rows:
               raise SystemExit('ORACLE_RUNTIME: unexpected contracts outside approved baseline')
-          print('Verified managed oracle reports:', managed, 'runtime:', runtime)
+          # Pass the approved selections and observed argv from this exact report,
+          # never a second read of the checkout or a public timing artifact.
+          payload = json.dumps(dict(runtime=runtime, managed=len(launches), launches=launches)).encode('utf-8')
+          with (temporary / 'kdd-oracle-launches.json').open('xb') as output:
+              output.write(payload)
+          if output_path := os.environ.get('GITHUB_OUTPUT'):
+              with open(output_path, 'a', encoding='utf-8', newline='\n') as output:
+                  output.write('launch_sha256=' + hashlib.sha256(payload).hexdigest() + '\n')
+          print('Verified managed oracle reports:', len(launches), 'runtime:', runtime)
+
+      - name: Verify instrumented oracle launches
+        if: ${{ matrix.role != 'win_suite' }}
+        shell: python -I {0}
+        env:
+          KDD_ORACLE_LAUNCH_SHA256: ${{ steps.oracle-evidence.outputs.launch_sha256 }}
+        run: |
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import shutil
+          import sys
+          import tempfile
+
+          root = Path.cwd().resolve()
+          bundle = Path(os.environ['KDD_TRUSTED_BUNDLE']).resolve(strict=True)
+          temporary = Path(os.environ['RUNNER_TEMP']).resolve(strict=True)
+          runtime = os.environ['KDD_TRUSTED_RUNTIME_REF'].lower()
+
+          def expected_argv(runner, names, argv):
+              if runner == 'python-unittest':
+                  result = Path(argv[7])
+                  if (not result.is_absolute() or result.name != 'result.json'
+                          or not result.parent.name.startswith('kdd-oracle-')
+                          or result.parent.parent != Path(tempfile.gettempdir())
+                          or result.resolve().is_relative_to(root)):
+                      raise ValueError('invalid unittest recorder destination')
+                  return [sys.executable, '-I', '-B', '-X', 'pycache_prefix=' + str(result.with_name('cache')),
+                          str(bundle / 'unittest_oracle_runner.py'), str(root), str(result), *names]
+              if runner == 'node-test':
+                  node = shutil.which('node')
+                  if not node or not Path(node).is_absolute() or Path(node).resolve().is_relative_to(root):
+                      raise ValueError('installed Node is unavailable')
+                  reporter = (bundle / 'node_oracle_reporter.mjs').as_uri()
+                  return [node, '--test', '--test-reporter=' + reporter, *names]
+              raise ValueError('unknown oracle runner')
+
+          try:
+              receipt = temporary / 'kdd-oracle-launches.json'
+              if receipt.is_symlink() or temporary.is_relative_to(root) or bundle.is_relative_to(root):
+                  raise ValueError('expected private launch evidence outside checkout')
+              payload = receipt.read_bytes()
+              # Actions supplies the previous step's digest, even if its output was empty.
+              expected = os.environ.get('KDD_ORACLE_LAUNCH_SHA256')
+              if expected is not None and expected != hashlib.sha256(payload).hexdigest():
+                  raise ValueError('launch receipt changed between steps')
+              data = json.loads(payload)
+              launches = data['launches']
+              if (data['runtime'] != runtime or not isinstance(launches, list)
+                      or type(data['managed']) is not int or data['managed'] != len(launches)):
+                  raise ValueError('invalid launch receipt')
+              for item in launches:
+                  argv = item['argv']
+                  if argv != expected_argv(item['runner'], item['names'], argv):
+                      raise ValueError('instrumented arguments differ from the approved launch')
+          except OSError:
+              raise SystemExit('ORACLE_RUNTIME: missing or unreadable launch evidence')
+          except (IndexError, KeyError, TypeError, ValueError) as exc:
+              raise SystemExit('ORACLE_RUNTIME: invalid launch evidence: ' + ascii(str(exc)))
+          print('Verified instrumented oracle launches:', len(launches), 'runtime:', runtime)
 
       - name: Report init command duration
         id: init-command-timing
