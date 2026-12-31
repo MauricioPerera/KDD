@@ -52,11 +52,12 @@ El [recibo del lanzamiento](contracts/ci-invocation-receipt.md) conserva los
 argumentos usados por el productor, no una reconstruccion del selector. El
 primer paso coteja tambien los argumentos recibidos por unittest. Entrega al
 segundo paso las selecciones aprobadas y los vectores observados del mismo
-informe en un archivo exclusivo del temporal del job. Actions transmite por
-separado el SHA-256 de esos bytes; el segundo paso rechaza una huella vacia
-o un recibo cambiado. Este control obligatorio para Python y Node coteja el
-interprete, la instrumentacion y la seleccion
-completa y ordenada. No publicar estos argumentos ni las rutas privadas en
+informe en el temporal del job. Cada intento [publica el recibo](contracts/ci-launch-handoff.md)
+por reemplazo atomico solo despues de validar el informe. Actions transmite
+por separado el SHA-256 de esos bytes; el segundo paso rechaza una huella
+vacia o un recibo cambiado. Este control obligatorio para Python y Node coteja
+el interprete, la instrumentacion y la seleccion completa y ordenada.
+No publicar estos argumentos ni las rutas privadas en
 informes de tiempos. Un runtime anterior sin esos campos no es suficiente.
 Si aparece ORACLE_RUNTIME no se debe quitar test_runner: revisar el SHA del
 runtime, probarlo con el baseline y rotar KDD_TRUSTED_RUNTIME_REF solo tras

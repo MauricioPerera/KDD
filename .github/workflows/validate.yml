@@ -727,6 +727,7 @@ jobs:
           import shutil
           import subprocess
           import sys
+          import tempfile
 
           root = Path.cwd().resolve()
           bundle = Path(os.environ['KDD_TRUSTED_BUNDLE']).resolve(strict=True)
@@ -878,8 +879,13 @@ jobs:
           # Pass the approved selections and observed argv from this exact report,
           # never a second read of the checkout or a public timing artifact.
           payload = json.dumps(dict(runtime=runtime, managed=len(launches), launches=launches)).encode('utf-8')
-          with (temporary / 'kdd-oracle-launches.json').open('xb') as output:
-              output.write(payload)
+          # Publish only verified bytes. A previous success must neither supply
+          # evidence nor cause a later verification to fail with FileExistsError.
+          with tempfile.TemporaryDirectory(dir=temporary) as staging:
+              staged = Path(staging) / 'kdd-oracle-launches.json'
+              with staged.open('xb') as output:
+                  output.write(payload)
+              staged.replace(temporary / staged.name)
           if output_path := os.environ.get('GITHUB_OUTPUT'):
               with open(output_path, 'a', encoding='utf-8', newline='\n') as output:
                   output.write('launch_sha256=' + hashlib.sha256(payload).hexdigest() + '\n')
