@@ -265,6 +265,24 @@ def _branch(task):
     return 'refs/heads/' + task['branch']
 
 
+def _require_free_name(root, record):
+    # Unborn worktree branches do not appear in for-each-ref.
+    branch = record['branch']
+    entries = journal.git(root, 'worktree', 'list', '--porcelain', '-z').split('\0')
+    reserved = (entry[7:] for entry in entries if entry.startswith('branch '))
+    _require(not any(journal._branch_collision(branch, ref) for ref in reserved),
+             'TASK_BRANCH', 'a worktree already reserves the task branch')
+    # Ask Git itself about dangling symrefs and namespace conflicts. Never
+    # commit the probe or fire transaction hooks; real publication is unchanged.
+    probe = f"start\ncreate {branch} {record['branch_base']}\nprepare\nabort\n"
+    with tempfile.TemporaryDirectory(dir=_scratch_parent(root)) as empty:
+        try:
+            _git_bytes(root, '-c', 'core.hooksPath=' + empty, 'update-ref', '--no-deref',
+                       '--stdin', data=probe.encode('ascii'))
+        except TaskError as exc:
+            raise TaskError('TASK_BRANCH: task branch name is not available') from exc
+
+
 def _require_idle_branch(root, record):
     branch = record['branch']
     layout = '--format=%(refname)%00%(objectname)%00%(symref)%00%(worktreepath)'
@@ -276,6 +294,7 @@ def _require_idle_branch(root, record):
 def _publish_proposal(root, path, record, changes):
     with _locked(root):
         head = journal.commit_sha(root, MAIN)
+        _require(head == record['started_main'], 'TASK_RACE', 'main advanced after assignment')
         task = _task(root, record['task_id'], head)
         _require(task['status'] == 'in_progress' and task['approved_ref'] == record['approved_ref']
                  and task['branch_base'] == record['branch_base'],
@@ -435,7 +454,9 @@ def _record_start(root, path, record):
         root, 'start', record['task_id'], _start_options(record))
     _require(head == _start_parent(record) and task['branch_base'] == record['branch_base']
              and _branch(task) == record['branch'], 'TASK_RACE', 'task changed before assignment')
-    if publication[0] is None:
+    if publication[0] is not None:
+        _require_free_name(root, record)
+    else:
         # A manual start can predate the acceptance policy now present on main.
         _require_idle_branch(root, record)
         base = record['branch_base']

@@ -511,17 +511,31 @@ def _approved_regular(root, commit, name, label='process helper'):
 
 
 @contextmanager
-def _approved_process_runner(root, commit, content):
-    _approved_regular(root, commit, 'scripts/process_tree.py')
-    with tempfile.TemporaryDirectory(prefix='kdd-approved-quality-process-') as directory:
-        helper = Path(directory) / 'process_tree.py'
+def _approved_module(root, commit, path, content, label):
+    _approved_regular(root, commit, path, label)
+    with tempfile.TemporaryDirectory(prefix='kdd-approved-quality-') as directory:
+        helper = Path(directory) / Path(path).name
         if helper.resolve().is_relative_to(root):
-            raise Rejected('Approved process helper must be outside the checkout')
+            raise Rejected('Approved ' + label + ' must be outside the checkout')
         helper.write_bytes(content)
-        spec = importlib.util.spec_from_file_location('_kdd_approved_quality_process', helper)
+        spec = importlib.util.spec_from_file_location('_kdd_approved_' + helper.stem, helper)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        yield module.run
+        yield module
+
+
+def _profile_exact_paths(root, commit, policy, approved):
+    # Legacy profiles may have no inventory helper. An inventoried contract
+    # without a protected helper is still rejected by the isolated runners.
+    if TASK_INVENTORY_MODULE not in policy['protected']:
+        return set()
+    if not ('oracle_reviews' in policy or 'required_controls' in policy):
+        return set()
+    with _approved_module(root, commit, TASK_INVENTORY_MODULE, approved[TASK_INVENTORY_MODULE],
+                          'inventory helper') as inventory:
+        if not hasattr(inventory, 'approved_binary_paths'):
+            raise Rejected('Approved inventory helper cannot determine binary attributes')
+        return inventory.approved_binary_paths(lambda *args: git(root, *args), commit, policy['protected'])
 
 
 def _profile_input(context, entries, request):
@@ -824,7 +838,7 @@ def _run_check(root, context, check, iteration):
 
 
 def _checks(root, commit, policy, approved, run):
-    cache = {}
+    cache = {'oracle_exact_paths': _profile_exact_paths(root, commit, policy, approved)}
     integrity(root, commit, policy, approved, cache)
     context = {'commit': commit, 'policy': policy, 'approved': approved, 'run': run, 'cache': cache,
                'oracle_targets': {}, 'control_targets': {}}
@@ -853,8 +867,8 @@ def approve(root, policy_path, reference, *, require_oracle_reviews=False):
     objects = _objects(root, [commit + ':' + name for name in policy['protected']] + [helper])
     approved = {name: objects[commit + ':' + name] for name in policy['protected']}
     approved[policy_path] = raw
-    with _approved_process_runner(root, commit, objects[helper]) as run:
-        _checks(root, commit, policy, approved, run)
+    with _approved_module(root, commit, 'scripts/process_tree.py', objects[helper], 'process helper') as runner:
+        _checks(root, commit, policy, approved, runner.run)
     print('PASS quality: integrity, perimeter and all checks verified twice', flush=True)
 
 

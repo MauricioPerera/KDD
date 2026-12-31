@@ -721,6 +721,7 @@ jobs:
           import os
           from pathlib import Path
           import re
+          import shlex
           import shutil
           import subprocess
           import sys
@@ -779,15 +780,36 @@ jobs:
                   metadata, _ = parse_frontmatter(raw.decode('utf-8'))
                   yield directory / name, metadata
 
+          def command_sources(metadata):
+              # Derive the complete selection independently: an old runtime may
+              # report the full command while executing only its first module.
+              tokens = shlex.split(metadata['test_command'], posix=os.name != 'nt')
+              if os.name == 'nt':
+                  tokens = [token[1:-1] if len(token) > 1 and token[0] == token[-1]
+                            and token[0] in "\"'" else token for token in tokens]
+              runner = metadata['test_runner']
+              if runner == 'python-unittest' and tokens[1:3] == ['-m', 'unittest']:
+                  files = [name if name.endswith('.py') else name.replace('.', '/') + '.py'
+                           for name in tokens[3:]]
+              elif runner == 'node-test' and tokens[:2] in (['node', '--test'], ['node.exe', '--test']):
+                  files = tokens[2:]
+              else:
+                  raise ValueError('expected an explicit managed test command')
+              if metadata['tests'] not in files or any(name.startswith('-') for name in files):
+                  raise ValueError('missing primary oracle or unsupported test options')
+              if sys.platform == 'win32' and 'windows_oracle' in metadata:
+                  files.append(metadata['windows_oracle'])
+              if len(files) != len(set(files)) or not set(files).issubset(metadata['oracle_files']):
+                  raise ValueError('duplicate or unlisted command sources')
+              return files
+
           def verified_count(metadata, row):
               from oracle_execution import _invocation
-              _, _, selected = _invocation(metadata, root)
-              required = {metadata['tests']}
-              if sys.platform == 'win32' and 'windows_oracle' in metadata:
-                  required.add(metadata['windows_oracle'])
-              if not required.issubset(selected) or not set(selected).issubset(metadata['oracle_files']):
-                  raise ValueError('runtime selection differs from the approved oracle inventory')
-              expected = {str((root / name).resolve()) for name in selected}
+              required = command_sources(metadata)
+              runner, _, selected = _invocation(metadata, root)
+              if runner != metadata['test_runner'] or selected != required:
+                  raise ValueError('runtime selection differs from the approved command')
+              expected = {str((root / name).resolve()) for name in required}
               sources = row['runner_evidence']['files']
               if not isinstance(sources, dict) or set(sources) != expected or len(expected) != len(selected):
                   raise ValueError('missing, duplicate or unexpected oracle sources')
@@ -802,7 +824,16 @@ jobs:
           reports = list((temporary / 'kdd-command-reports').glob('evidence-*.json'))
           if len(reports) != 1 or reports[0].resolve().is_relative_to(root):
               raise SystemExit('ORACLE_RUNTIME: expected exactly one command report')
-          report = json.loads(reports[0].read_text(encoding='utf-8'))
+          def unique_keys(pairs):
+              obj = dict(pairs)
+              if len(obj) != len(pairs):
+                  raise ValueError('duplicate key in command report')
+              return obj
+
+          try:
+              report = json.loads(reports[0].read_text(encoding='utf-8'), object_pairs_hook=unique_keys)
+          except ValueError as exc:
+              raise SystemExit('ORACLE_RUNTIME: invalid command report: ' + str(exc))
           if (manifest['trusted_ref'] != runtime or report.get('trusted_runtime_ref') != runtime
                   or report.get('version') != 1 or report.get('ok') is not True):
               raise SystemExit('ORACLE_RUNTIME: invalid command report for ' + runtime)
