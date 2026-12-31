@@ -337,7 +337,11 @@ def _work(root, path, assignment_id):
             # A manual reassignment changes the journal, not the private record.
             if (_owns_work(current, assignment_id)
                     and current['started_main'] == record['started_main'] == journal.commit_sha(root, MAIN)):
-                current.update(state='failed', error_code=code, proposed_commit=None)
+                branch, _ = journal._direct_branch(root, current['branch'])
+                if current['proposed_commit'] and branch == current['proposed_commit']:
+                    current['state'] = 'proposed'
+                else:
+                    current.update(state='failed', error_code=code, proposed_commit=None)
                 _save(path, current)
 
 

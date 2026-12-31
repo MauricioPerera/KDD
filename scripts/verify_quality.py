@@ -532,14 +532,26 @@ def _profile_inventory_policy(root, commit, policy, approved):
     if not contracts:
         return None
     path = 'scripts/validate_contracts.py'
+    inventoried = []
     with _approved_module(root, commit, path, approved[path], 'contract parser') as parser:
         for name in sorted(contracts):
             metadata, _ = parser.parse_frontmatter(approved[name].decode('utf-8'))
             if not isinstance(metadata, dict):
                 raise Rejected('Invalid approved profile contract: ' + name)
             if 'oracle_files' in metadata:
-                return contracts[name]
-    return None
+                inventoried.append((name, contracts[name], metadata))
+    if not inventoried:
+        return None
+    helper = TASK_INVENTORY_MODULE
+    if helper not in policy['protected']:
+        raise Rejected(inventoried[0][1] + ': inventory requires protected ' + helper)
+    with _approved_module(root, commit, helper, approved[helper], 'inventory helper') as inventory:
+        if not hasattr(inventory, 'inventory_paths'):
+            raise Rejected('Approved inventory helper cannot list oracle files')
+        for name, code, metadata in inventoried:
+            if not set(inventory.inventory_paths(metadata)).issubset(policy['protected']):
+                raise Rejected(code + ': every inventoried oracle file must be protected')
+    return inventoried[0][1]
 
 
 def _profile_exact_paths(root, commit, policy, approved):

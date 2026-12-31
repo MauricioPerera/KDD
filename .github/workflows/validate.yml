@@ -698,6 +698,7 @@ jobs:
         if: ${{ matrix.role != 'win_suite' }}
         shell: bash
         env:
+          GITHUB_OUTPUT: ''
           KDD_SKIP_INIT_POST_APPLY_SUITE: >-
             ${{ matrix.os == 'windows-latest' && github.repository == 'MauricioPerera/KDD' &&
             !inputs.reusable_execution && github.workflow_ref ==

@@ -1617,7 +1617,7 @@ def _publish(root, head, changes, publication):
     except BaseException:
         if commit_sha(root, 'HEAD') == head:
             _restore(root, backups)
-            if created and commit_sha(root, branch) == head:
+            if created and _direct_branch(root, 'refs/heads/' + branch) == (head, ''):
                 git(root, 'branch', '-d', branch)
         raise
 
