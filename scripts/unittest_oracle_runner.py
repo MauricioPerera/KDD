@@ -1,4 +1,5 @@
 """Trusted unittest recorder invoked by oracle_execution in an isolated Python."""
+from collections import namedtuple
 from functools import lru_cache, partial
 import hashlib
 import inspect
@@ -124,14 +125,92 @@ class IdentifiedResult(RecordedResult):
         super().stopTest(test)
 
 
+# Only these two sealed cases have native counterparts. Neither the contract
+# nor the worker's arguments can nominate an arbitrary test to replace.
+_Variant = namedtuple('_Variant', 'seal original native replacement')
+_WINDOWS_CASES = {
+    'tests/test_ci_timing_diagnostics.py': _Variant(
+        '8fa0d1376e2b6fe23e5d52fa248b57f71fe3bd6ed9fb47ab57975153c4e17b49',
+        'TimingDiagnostics.test_symlinked_report_file_is_rejected',
+        'tests/test_windows_timing_entry.py',
+        'TimingEntry.test_redirected_evidence_entry_is_rejected'),
+    'tests/test_quality_approval_perimeter.py': _Variant(
+        '3c00a097af7653b5e0885fa8bc51496a328185e472bc4842c3e7b69ad23c3d7a',
+        'QualityPerimeter.test_hidden_executable_change_respects_filemode',
+        'tests/test_windows_quality_filemode.py',
+        'QualityFileMode.test_hidden_executable_index_mode_respects_filemode'),
+}
+
+
+def windows_variant(root, primary):
+    variant = _WINDOWS_CASES.get(primary)
+    if variant is None:
+        raise ValueError('No Windows variant for this oracle')
+    # Match validate_contracts' text seal, including LF normalization.
+    content = (root / primary).read_text(encoding='utf-8')
+    if hashlib.sha256(content.encode('utf-8')).hexdigest() != variant.seal:
+        raise ValueError('Unexpected Windows variant primary content')
+    return variant
+
+
+def _module_name(name):
+    return name[:-3].replace('/', '.') if name.endswith('.py') else name
+
+
+def _cases(suite):
+    for child in suite:
+        if type(child) is unittest.TestSuite:
+            yield from _cases(child)
+        elif isinstance(child, unittest.TestCase):
+            yield child
+        else:
+            raise ValueError('Unsupported suite for a Windows variant')
+
+
+def _native_case(root, variant):
+    module = _module_name(variant.native)
+    cases = list(_cases(unittest.defaultTestLoader.loadTestsFromName(module)))
+    if (len(cases) != 1 or unittest.TestCase.id(cases[0]) != module + '.' + variant.replacement
+            or Path(source_path(cases[0])) != root / variant.native):
+        raise ValueError('Expected the unique declared case from the Windows oracle')
+    return cases[0]
+
+
+def _windows_suite(suite, root, primary):
+    if sys.platform != 'win32':
+        raise ValueError('Windows case requested outside Windows')
+    variant = windows_variant(root, primary)
+    identifier = _module_name(primary) + '.' + variant.original
+    tests = list(_cases(suite))
+    positions = [i for i, case in enumerate(tests) if unittest.TestCase.id(case) == identifier]
+    if len(positions) != 1:
+        raise ValueError('Expected exactly one original Windows-inapplicable case')
+    index = positions[0]
+    original = tests[index]
+    method = getattr(original, identifier.rsplit('.', 1)[1])
+    if Path(source_path(original)) != root / primary or not getattr(method, '__unittest_skip__', False):
+        raise ValueError('The declared POSIX case is not marked inapplicable')
+    # Substitute before execution. The new case retains its own class, source,
+    # method fingerprint and outcome, including any skip or failure.
+    tests[index] = _native_case(root, variant)
+    return unittest.TestSuite(tests)
+
+
+def load_suite(names, root):
+    primary = None
+    if names[:1] == ['--windows-variant']:
+        _, primary, *names = names
+    suite = unittest.defaultTestLoader.loadTestsFromNames([_module_name(name) for name in names])
+    return _windows_suite(suite, root, primary) if primary is not None else suite
+
+
 def main():
     root, output, *names = sys.argv[1:]
     record_ids = names[:1] == ['--record-ids']
     if record_ids:
         names = names[1:]
     sys.path.insert(0, root)
-    names = [name[:-3].replace('/', '.') if name.endswith('.py') else name for name in names]
-    suite = unittest.defaultTestLoader.loadTestsFromNames(names)
+    suite = load_suite(names, Path(root).resolve())
     recorder = partial(IdentifiedResult, root=Path(root).resolve()) if record_ids else RecordedResult
     result = unittest.TextTestRunner(resultclass=recorder, verbosity=1).run(suite)
     ok = result.wasSuccessful() and not result.skipped and not result.expectedFailures

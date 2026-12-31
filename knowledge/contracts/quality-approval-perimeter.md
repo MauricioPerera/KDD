@@ -9,7 +9,8 @@ target: scripts/verify_quality.py
 signature: 'def changed_paths(root, commit):'
 test_command: 'python -m unittest tests.test_quality_approval_perimeter'
 test_runner: python-unittest
-oracle_files: ['tests/test_quality_approval_perimeter.py', 'tests/test_verify_quality.py', 'tests/test_quality_required_oracle_evidence.py', 'tests/test_quality_oracle_reviews.py', 'tests/test_mutation_control_evidence.py', 'tests/test_fixture_preparation.py', 'tests/__init__.py']
+oracle_files: ['tests/test_quality_approval_perimeter.py', 'tests/test_verify_quality.py', 'tests/test_quality_required_oracle_evidence.py', 'tests/test_quality_oracle_reviews.py', 'tests/test_mutation_control_evidence.py', 'tests/test_fixture_preparation.py', 'tests/__init__.py', 'tests/test_windows_quality_filemode.py']
+windows_oracle: 'tests/test_windows_quality_filemode.py'
 budget:
   cyclomatic_max: 12
   nesting_max: 4
@@ -65,6 +66,9 @@ de la CLI. Identifica la ruta en un rechazo de perimetro o de integridad.
 - DON'T limpiar los flags del indice del proyecto para obtener un diff.
 
 ## Tests
+
+El [caso nativo de Windows](windows-oracle-variants.md) se selecciona solo en el
+runner instrumentado. El modulo original y su sello se conservan sin cambios.
 
 Ejecutar la CLI real en repositorios Git temporales y el cuerpo del paso
 estricto con el ejecutor aprobado. Comprobar los dos flags, la ausencia de

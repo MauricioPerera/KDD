@@ -1614,7 +1614,8 @@ def mutate(repo_root, operation, task_id, options):
         return _mutate_locked(root, operation, task_id, options)
 
 
-def _mutate_locked(root, operation, task_id, options):
+def _plan_mutation(root, operation, task_id, options):
+    """Validate and render the transition under the journal lock, without publishing it."""
     head, nodes, before, task, body = _prepare(root, operation, task_id, options)
     expected = {'ready': 'backlog', 'start': 'ready', 'block': 'in_progress',
                 'resume': 'needs_human_input', 'finish': 'in_progress'}
@@ -1637,5 +1638,10 @@ def _mutate_locked(root, operation, task_id, options):
         if '(./tasks/)' not in content and '(tasks/)' not in content:
             changes['knowledge/index.md'] = (content.rstrip() + '\n\n- [Tasks](./tasks/)\n').encode('utf-8')
     publication = (branch, 'chore({}): {}'.format(task_id.lower(), operation))
+    return head, task, changes, publication
+
+
+def _mutate_locked(root, operation, task_id, options):
+    head, task, changes, publication = _plan_mutation(root, operation, task_id, options)
     revision = _publish(root, head, changes, publication)
     return {'commit': revision, 'task': task}

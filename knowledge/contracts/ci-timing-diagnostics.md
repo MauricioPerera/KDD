@@ -13,7 +13,8 @@ test_runner: python-unittest
 test_scope: infrastructure
 tests: tests/test_ci_timing_diagnostics.py
 tests_sha256: '8fa0d1376e2b6fe23e5d52fa248b57f71fe3bd6ed9fb47ab57975153c4e17b49'
-oracle_files: ['tests/test_ci_timing_diagnostics.py', 'tests/test_ci_timing_workflow.py', 'tests/test_fixture_preparation.py', 'tests/__init__.py']
+oracle_files: ['tests/test_ci_timing_diagnostics.py', 'tests/test_ci_timing_workflow.py', 'tests/test_fixture_preparation.py', 'tests/__init__.py', 'tests/test_windows_timing_entry.py']
+windows_oracle: 'tests/test_windows_timing_entry.py'
 budget:
   cyclomatic_max: 12
   nesting_max: 4
@@ -125,6 +126,9 @@ Crear el padre del output si falta. No ejecutar codigo o comandos del reporte.
   prometer una reduccion por publicar esta primera entrega.
 
 ## Tests
+
+El [caso nativo de Windows](windows-oracle-variants.md) se selecciona solo en el
+runner instrumentado. El modulo original y su sello se conservan sin cambios.
 
 Oraculos nuevos de diagnostico y cableado; ningun test previo cambia. El
 fixture crea un Git local con los archivos actuales del runtime, prepara un

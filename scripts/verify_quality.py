@@ -536,13 +536,20 @@ raise SystemExit(0 if result['ok'] else 1)
 """
 
 
+def _quality_modules(context, modules):
+    """Legacy policies need no inventory; never source one from the checkout."""
+    if TASK_INVENTORY_MODULE in context['approved']:
+        return modules + (Path(TASK_INVENTORY_MODULE).name,)
+    return modules
+
+
 @contextmanager
 def _oracle_bundle(root, context):
     with tempfile.TemporaryDirectory(prefix='kdd-approved-oracles-') as directory:
         bundle = Path(directory)
         if bundle.resolve().is_relative_to(root):
             raise Rejected('ORACLE_POLICY: frozen runner must be outside the checkout')
-        for name in ORACLE_MODULES:
+        for name in _quality_modules(context, ORACLE_MODULES):
             path = 'scripts/' + name
             key = ('oracle-mode', context['commit'], path)
             if key not in context['cache']:
@@ -627,7 +634,7 @@ def _oracle_pass(root, context, iteration):
             payload = bundle / 'policy.json'
             payload.write_text(json.dumps(context['policy']), encoding='utf-8')
             try:
-                result = context['run']([sys.executable, '-I', '-c', _ORACLE_AUDIT,
+                result = context['run']([sys.executable, '-I', '-S', '-c', _ORACLE_AUDIT,
                                         str(bundle), str(root), str(payload)], cwd=root, capture_output=True,
                                         text=True, encoding='utf-8', errors='replace', timeout=timeout)
                 return _oracle_reports(result, context, iteration)
@@ -657,7 +664,7 @@ def _control_bundle(root, context):
         bundle = Path(directory)
         if bundle.resolve().is_relative_to(root):
             raise Rejected('CONTROL_POLICY: frozen measurement runner must be outside the checkout')
-        for name in CONTROL_MODULES:
+        for name in _quality_modules(context, CONTROL_MODULES):
             path = 'scripts/' + name
             key = ('control-mode', context['commit'], path)
             if key not in context['cache']:
@@ -694,7 +701,7 @@ def _control_run(root, context, entry):
         with _control_bundle(root, context) as bundle:
             payload = bundle / 'entry.json'
             payload.write_text(json.dumps(entry), encoding='utf-8')
-            completed = context['run']([sys.executable, '-I', '-c', _CONTROL_AUDIT,
+            completed = context['run']([sys.executable, '-I', '-S', '-c', _CONTROL_AUDIT,
                 str(bundle), str(root), str(payload)], cwd=root, capture_output=True,
                 text=True, encoding='utf-8', errors='replace', timeout=120)
             return _control_result(completed)
@@ -710,7 +717,7 @@ def _control_row(context, entry, iteration, report):
         scope='module-functions' if report.get('measurements') else 'not-measured',
         contract_sha256=hashlib.sha256(normalized(context['approved'][entry['contract']])).hexdigest(),
         runner_sha256={name: hashlib.sha256(context['approved']['scripts/' + name]).hexdigest()
-                       for name in CONTROL_MODULES})
+                       for name in _quality_modules(context, CONTROL_MODULES)})
     for finding in row.get('findings', []):
         if finding.get('rule') == 'BUDGET_CONTRACT':
             finding['rule'] = 'CONTROL_CONTRACT'

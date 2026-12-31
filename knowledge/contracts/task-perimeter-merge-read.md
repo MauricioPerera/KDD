@@ -7,7 +7,7 @@ task: task-perimeter-merge-read
 intent: 'Eliminar el segundo proceso Git del perimetro lineal conservando todas sus pruebas.'
 target: scripts/task_git.py
 signature: 'def _perimeter_paths(root, context):'
-test_command: 'python -m unittest tests.test_postinit_repeated_git.PerimeterMergeRead'
+test_command: 'python -m unittest tests.test_postinit_repeated_git'
 test_runner: python-unittest
 budget:
   cyclomatic_max: 12
@@ -16,7 +16,7 @@ budget:
   params_max: 4
 tests: tests/test_postinit_repeated_git.py
 tests_sha256: 'b6fab2d5d91bdc52f513a2f76c73e568739db82dd1a282f19fbf148cbfe05f81'
-oracle_files: ['tests/test_postinit_repeated_git.py', 'tests/test_task_perimeter_stage_batch.py', 'tests/test_task_history_read_cost.py', 'tests/test_traceability_model.py', 'tests/test_fixture_preparation.py', 'tests/__init__.py']
+oracle_files: ['tests/test_postinit_repeated_git.py', 'tests/test_task_perimeter_stage_batch.py', 'tests/test_task_history_read_cost.py', 'tests/test_traceability_model.py', 'tests/test_fixture_preparation.py', 'tests/test_generated_task_evidence.py', 'tests/test_task_git.py', 'scripts/trusted_ci.py', 'tests/__init__.py']
 touch_only: ['scripts/task_git.py']
 deps_allowed: ['stdlib', 'task_model', 'task_evidence', 'validate_contracts']
 forbids: ['network', 'llm']

@@ -16,6 +16,7 @@ budget:
   params_max: 4
 tests: tests/test_postinit_windows_concurrency.py
 tests_sha256: '25d93c809bd351128e66b8b337969d8f4741a2da7593aaa58ae960a43c0f1e17'
+oracle_files: ['tests/test_postinit_windows_concurrency.py', 'scripts/process_tree.py', 'tests/__init__.py']
 touch_only: ['scripts/init_post_apply_suite.py', 'scripts/run_test_suite.py']
 deps_allowed: ['stdlib']
 forbids: ['network', 'llm']

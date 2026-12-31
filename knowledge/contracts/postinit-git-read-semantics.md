@@ -16,6 +16,7 @@ budget:
   params_max: 5
 tests: tests/test_postinit_git_read_semantics.py
 tests_sha256: 'a472eb28a788b5966690f70963d1406c67d474d62358f549e0db685fcbf525b4'
+oracle_files: ['tests/test_postinit_git_read_semantics.py', 'tests/__init__.py']
 touch_only: ['scripts/task_git.py', 'scripts/traceability_git.py']
 deps_allowed: ['stdlib', 'task_evidence', 'task_model', 'validate_contracts']
 forbids: ['network', 'llm']

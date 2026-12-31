@@ -22,7 +22,9 @@ antes de decidir que codigo ejecutar. El workflow materializa un bundle de
 archivos exactos desde un SHA de runtime confiable, fuera del checkout, y lo
 arranca con Python aislado (-I). Ese bundle contiene trusted_ci.py,
 run_test_suite.py, validate_test_commands.py, validate_contracts.py,
-process_tree.py y execution_profile.py. Sus interpretes de control y workers
+process_tree.py y execution_profile.py. Para contratos con test_runner agrega
+oracle_execution.py, oracle_inventory.py, unittest_oracle_runner.py y
+node_oracle_reporter.mjs. Sus interpretes de control y workers
 arrancan aislados; solo estos ultimos cargan deliberadamente los tests/producto.
 Se conserva acceso al cwd y a los helpers locales necesarios para las pruebas.
 
@@ -34,6 +36,28 @@ aplique. Un runtime antiguo/incompleto falla con diagnostico: no se sustituye
 silenciosamente por archivos del candidato. La primera migracion de este
 workflow necesitara una referencia de runtime revisada antes de publicarse;
 esta tarea no autoriza cambios de proteccion ni variables remotas.
+
+El [control de evidencia del ejecutor](contracts/ci-oracle-runtime.md) lee los
+contratos del baseline aprobado en Git y contrasta el reporte unico de commands.
+Un exit 0 solo basta para contratos historicos sin test_runner. Para un contrato
+gestionado exige runner, comando y cobertura positiva sin omisiones por archivo.
+Si aparece ORACLE_RUNTIME no se debe quitar test_runner: revisar el SHA del
+runtime, probarlo con el baseline y rotar KDD_TRUSTED_RUNTIME_REF solo tras
+[aprobacion independiente](approval-registry.md). Verificar de nuevo en ambos
+sistemas. La aprobacion del workflow y el baseline son revisiones separadas.
+
+Antes de rotar el runtime, comprobar [las variantes de Windows](contracts/windows-oracle-variants.md)
+con commands en ambos sistemas. En Windows el ejecutor instrumentado exige una
+prueba nativa inventariada para la entrada redirigida del [informe de tiempos](contracts/ci-timing-diagnostics.md)
+y otra para el modo ejecutable del [perimetro de calidad](contracts/quality-approval-perimeter.md).
+Los modulos originales se siguen ejecutando y el reporte exige evidencia separada
+del archivo nativo. En POSIX se ejecutan los casos sellados originales. Un runtime
+anterior no basta: cualquier SKIP sigue bloqueando commands, antes de ORACLE_RUNTIME.
+La aprobacion del nuevo runtime y del inventario no se infiere del candidato.
+
+En una consola Windows localizada, ejecutar `chcp 65001` antes de la prueba de
+los informes. El fixture sellado lee la respuesta de mklink como UTF-8;
+PYTHONUTF8 solo no cambia la pagina de codigos de cmd.exe.
 
 El guard de main protege los nuevos archivos y rechaza altas/cambios de modulos
 que suplanten nombres de stdlib o del bundle en las raices de importacion del
