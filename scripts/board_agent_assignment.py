@@ -284,17 +284,15 @@ def _require_free_name(root, record):
 
 
 def _require_idle_branch(root, record):
-    branch = record['branch']
-    layout = '--format=%(refname)%00%(objectname)%00%(symref)%00%(worktreepath)'
-    fields = journal.git(root, 'for-each-ref', layout, branch).split('\0')
-    _require(fields == [branch, record['branch_base'], '', ''],
+    _require(journal._direct_branch(root, record['branch']) == (record['branch_base'], ''),
              'TASK_RACE', 'task branch changed, is symbolic or is checked out')
 
 
 def _publish_proposal(root, path, record, changes):
     with _locked(root):
         head = journal.commit_sha(root, MAIN)
-        _require(head == record['started_main'], 'TASK_RACE', 'main advanced after assignment')
+        _require(head == record['started_main'] and _read(path) == record,
+                 'TASK_RACE', 'main or assignment changed during delegation')
         task = _task(root, record['task_id'], head)
         _require(task['status'] == 'in_progress' and task['approved_ref'] == record['approved_ref']
                  and task['branch_base'] == record['branch_base'],
@@ -319,10 +317,15 @@ def _publish_proposal(root, path, record, changes):
             pass
 
 
+def _owns_work(record, assignment_id):
+    return (record and record['assignment_id'] == assignment_id and record['state'] == 'working'
+            and record['owner'] == _owner(os.getpid()))
+
+
 def _work(root, path, assignment_id):
     with _locked(root):
         record = _read(path)
-        if not record or record['assignment_id'] != assignment_id or record['owner'] != _owner(os.getpid()):
+        if not _owns_work(record, assignment_id):
             return
     try:
         changes = _run_agent(root, record, path)
@@ -331,7 +334,9 @@ def _work(root, path, assignment_id):
         code = str(error).partition(':')[0] if isinstance(error, TaskError) else 'TASK_AGENT_FAILED'
         with _locked(root):
             current = _read(path)
-            if current and current['assignment_id'] == assignment_id:
+            # A manual reassignment changes the journal, not the private record.
+            if (_owns_work(current, assignment_id)
+                    and current['started_main'] == record['started_main'] == journal.commit_sha(root, MAIN)):
                 current.update(state='failed', error_code=code, proposed_commit=None)
                 _save(path, current)
 
@@ -368,7 +373,7 @@ def _view(root, record):
     if state != 'working':
         return result
     proposal = record['proposed_commit']
-    if proposal and journal.commit_sha(root, record['branch']) == proposal:
+    if proposal and journal._direct_branch(root, record['branch'])[0] == proposal:
         result['state'] = 'proposed'
     elif not _owner_active(record):
         result.update(state='failed', error_code='TASK_AGENT_INTERRUPTED', proposed_commit=None)
@@ -417,7 +422,7 @@ def _published_start(root, record):
     expected = dict(_start_options(record), status='in_progress',
                     approved_ref=record['approved_ref'], branch_base=base)
     if all(task[key] == value for key, value in expected.items()) and (
-            _branch(task) == record['branch'] and journal.commit_sha(root, record['branch']) == base):
+            _branch(task) == record['branch'] and journal._direct_branch(root, record['branch'])[0] == base):
         return head
     return None
 
@@ -549,7 +554,7 @@ def _merge(root, path, record, head):
     task = _task(root, record['task_id'], head)
     _require(task['status'] == 'in_progress' and task['approved_ref'] == record['approved_ref']
              and task['branch_base'] == record['branch_base']
-             and journal.commit_sha(root, _branch(task)) == proposal,
+             and journal._direct_branch(root, _branch(task))[0] == proposal,
              'TASK_RACE', 'task or proposal advanced before confirmation')
     journal._clean_main(root, head)
     journal.task_perimeter(root, task, proposal, proposal)

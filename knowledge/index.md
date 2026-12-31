@@ -12,6 +12,7 @@ Bienvenido a la base de conocimiento del proyecto. El formato de los nodos está
 - [Admisión de encargos de Board](./contracts/board-assignment-start.md)
 - [Publicación recuperable del inicio de Board](./contracts/board-start-publication.md)
 - [Reserva y titularidad de la rama de Board](./contracts/board-branch-ownership.md)
+- [Cierre de Board por rama canónica](./contracts/board-canonical-finish.md)
 - [Piloto de Lean para el cierre con aceptación de Board](../docs/reports/KDD-LEAN-BOARD-PILOTO.md)
 - [Lecciones del banco de regresiones web](../docs/reports/KDD-BANCO-REGRESIONES-LECCIONES.md)
 - [Delegación efímera con Goldfish](./delegacion-efimera-goldfish.md)
@@ -198,6 +199,7 @@ Bienvenido a la base de conocimiento del proyecto. El formato de los nodos está
 - [Evidencia del ejecutor aprobado en CI](./contracts/ci-oracle-runtime.md)
 - [Perímetro de evidencia en CI](./contracts/ci-evidence-perimeter.md)
 - [Fuentes del comando aprobado en CI](./contracts/ci-command-sources.md)
+- [Selección íntegra de argumentos en CI](./contracts/ci-command-selection.md)
 - [Timeout del arbol de procesos](./contracts/process-tree-timeout.md)
 - [Creacion directa de procesos Windows](./contracts/process-job-at-creation.md)
 - [Readiness de fixtures de procesos](./process-fixture-readiness.md)
@@ -320,6 +322,7 @@ Bienvenido a la base de conocimiento del proyecto. El formato de los nodos está
 - [Inventario aprobado para los controles de calidad](contracts/quality-inventory-bundles.md)
 - [Perímetro del inventario de calidad](contracts/quality-inventory-protection.md)
 - [Bytes binarios del inventario de calidad](contracts/quality-binary-oracles.md)
+- [Ruta exacta de presupuesto en calidad](contracts/quality-budget-path.md)
 - [Perimetro obligatorio del cierre de tareas](contracts/task-finish-perimeter.md)
 - [Auditoria historica del perimetro de tareas](contracts/task-perimeter-history.md)
 

@@ -683,7 +683,9 @@ _CONTROL_AUDIT = _PROFILE_INPUT + """import validate_budgets as measure
 if not hasattr(measure,'measure_required'):
     raise SystemExit('CONTROL_UNSUPPORTED: frozen runner predates required measurement')
 path=Path(sys.argv[2])/request['contract']
-report=measure.measure_required(str(path.parent),sys.argv[2],path.stem)
+# Earlier frozen runners appended .md unconditionally. Never retry a failed measurement.
+selector=request['contract'] if hasattr(measure,'_contract_paths') else path.stem
+report=measure.measure_required(str(path.parent),sys.argv[2],selector)
 print(json.dumps(report,ensure_ascii=True,sort_keys=True))
 raise SystemExit(0 if report['status']=='PASS' else 1)
 """

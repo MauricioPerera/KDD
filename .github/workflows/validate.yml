@@ -780,38 +780,42 @@ jobs:
                   metadata, _ = parse_frontmatter(raw.decode('utf-8'))
                   yield directory / name, metadata
 
-          def command_sources(metadata):
-              # Derive the complete selection independently: an old runtime may
-              # report the full command while executing only its first module.
+          def command_selection(metadata):
+              # A historical selector can narrow a module to a single class
+              # without changing the command string or the reported files.
               tokens = shlex.split(metadata['test_command'], posix=os.name != 'nt')
               if os.name == 'nt':
                   tokens = [token[1:-1] if len(token) > 1 and token[0] == token[-1]
                             and token[0] in "\"'" else token for token in tokens]
               runner = metadata['test_runner']
               if runner == 'python-unittest' and tokens[1:3] == ['-m', 'unittest']:
+                  names = tokens[3:]
                   files = [name if name.endswith('.py') else name.replace('.', '/') + '.py'
-                           for name in tokens[3:]]
+                           for name in names]
               elif runner == 'node-test' and tokens[:2] in (['node', '--test'], ['node.exe', '--test']):
-                  files = tokens[2:]
+                  names = files = tokens[2:]
               else:
                   raise ValueError('expected an explicit managed test command')
               if metadata['tests'] not in files or any(name.startswith('-') for name in files):
                   raise ValueError('missing primary oracle or unsupported test options')
-              if sys.platform == 'win32' and 'windows_oracle' in metadata:
-                  files.append(metadata['windows_oracle'])
+              if 'windows_oracle' in metadata:
+                  if runner != 'python-unittest':
+                      raise ValueError('Windows variants require unittest')
+                  if sys.platform == 'win32':
+                      names = ['--windows-variant', metadata['tests'], *names]
+                      files.append(metadata['windows_oracle'])
               if len(files) != len(set(files)) or not set(files).issubset(metadata['oracle_files']):
                   raise ValueError('duplicate or unlisted command sources')
-              return files
+              return runner, names, files
 
           def verified_count(metadata, row):
               from oracle_execution import _invocation
-              required = command_sources(metadata)
-              runner, _, selected = _invocation(metadata, root)
-              if runner != metadata['test_runner'] or selected != required:
+              runner, names, required = command_selection(metadata)
+              if _invocation(metadata, root) != (runner, names, required):
                   raise ValueError('runtime selection differs from the approved command')
               expected = {str((root / name).resolve()) for name in required}
               sources = row['runner_evidence']['files']
-              if not isinstance(sources, dict) or set(sources) != expected or len(expected) != len(selected):
+              if not isinstance(sources, dict) or set(sources) != expected or len(expected) != len(required):
                   raise ValueError('missing, duplicate or unexpected oracle sources')
               total = 0
               for source, item in sources.items():
@@ -835,17 +839,20 @@ jobs:
           except ValueError as exc:
               raise SystemExit('ORACLE_RUNTIME: invalid command report: ' + str(exc))
           if (manifest['trusted_ref'] != runtime or report.get('trusted_runtime_ref') != runtime
-                  or report.get('version') != 1 or report.get('ok') is not True):
+                  or type(report.get('version')) is not int or report['version'] != 1
+                  or report.get('ok') is not True):
               raise SystemExit('ORACLE_RUNTIME: invalid command report for ' + runtime)
           rows = {Path(row['path']).resolve(): row for row in report['results']}
-          if not rows or len(rows) != len(report['results']) or len(rows) != report['contracts']:
+          if (not rows or len(rows) != len(report['results'])
+                  or type(report.get('contracts')) is not int or len(rows) != report['contracts']):
               raise SystemExit('ORACLE_RUNTIME: missing or duplicate results for ' + runtime)
           managed = 0
           for path, metadata in approved_contracts():
               row = rows.pop(path, None)
               error = 'ORACLE_RUNTIME: ' + runtime + ' / ' + path.name + ': '
               if (not row or row.get('test_command') != metadata['test_command']
-                      or row.get('ok') is not True or row.get('exit_code') != 0 or row['error'] is not None):
+                      or row.get('ok') is not True or row['error'] is not None
+                      or type(row.get('exit_code')) is not int or row['exit_code'] != 0):
                   raise SystemExit(error + 'expected one successful approved command')
               if 'test_runner' not in metadata:
                   continue

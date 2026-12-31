@@ -1067,6 +1067,15 @@ def _branch_collision(ref, other):
     return ref == other or ref.startswith(other + '/') or other.startswith(ref + '/')
 
 
+def _direct_branch(root, ref):
+    # Read one literal ref, never the abbreviated revision search (tags first).
+    layout = '--format=%(refname)%00%(objectname)%00%(symref)%00%(worktreepath)'
+    fields = git(root, 'for-each-ref', layout, ref).split('\0')
+    if len(fields) != 4 or fields[0] != ref or fields[2]:
+        return None, None
+    return fields[1], fields[3]
+
+
 def _start(root, task, options, head):
     contract_metadata(root, task, head)
     task['assignee'] = options.get('assignee', '')
@@ -1492,8 +1501,9 @@ def _finish(root, task, options, head):
     evidence = 'docs/task-evidence/{}-{}.json'.format(task['task_id'], head)
     if safe_path(root, evidence).exists():
         raise TaskError('TASK_EVIDENCE: refusing to overwrite an existing artifact')
-    tip = commit_sha(root, task['branch'])
-    if tip == task['branch_base']:
+    branch = 'refs/heads/' + task['branch']
+    tip, _ = _direct_branch(root, branch)
+    if tip is None or tip == task['branch_base']:
         raise TaskError('TASK_INTEGRATION: task branch has no preserved implementation')
     first, second = _chain_ancestry(root, task['branch_base'], tip, head)
     if not first:
@@ -1513,7 +1523,7 @@ def _finish(root, task, options, head):
             raise TaskError('TASK_ACCEPTANCE: approved contract does not declare acceptance_policy')
         report = proof.execute(metadata, root, options.get('timeout', 120))
     _clean_main(root, head)
-    if commit_sha(root, task['branch']) != tip:
+    if _direct_branch(root, branch)[0] != tip:
         raise TaskError('TASK_RACE: implementation tip changed during verification')
     contract_metadata(root, task, head)
     _finish_artifacts(root, task, metadata, head)
