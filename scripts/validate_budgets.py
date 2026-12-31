@@ -93,7 +93,9 @@ def _contract_paths(contracts_dir, repo_root, selector):
         if not value or value.endswith('/'):
             return []
         selected = Path(value if value.endswith('.md') else value + '.md')
-        if selected.parent != Path('.') and (Path(repo_root).resolve() / selected).parent != directory:
+        # Path normalizes away './'; only a bare name implies contracts_dir.
+        explicit = '/' in value or selected.parent != Path('.')
+        if explicit and (Path(repo_root).resolve() / selected).parent != directory:
             return []
         filename = selected.name
     return [path for path in sorted(directory.iterdir(), key=lambda item: item.name)
@@ -147,6 +149,8 @@ def _required_metadata(path, root):
     if not isinstance(metadata, dict) or not isinstance(metadata.get('budget'), dict):
         raise ValueError('BUDGET_CONTRACT: declared budget metadata is required')
     budget = metadata['budget']
+    if not budget:
+        raise ValueError('BUDGET_CONTRACT: at least one budget limit is required')
     if set(budget) - set(_RULES):
         raise ValueError('BUDGET_UNSUPPORTED: unsupported required metric')
     target = _required_path(root, metadata.get('target'), 'BUDGET_TARGET')

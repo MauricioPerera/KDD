@@ -721,6 +721,7 @@ jobs:
           import os
           from pathlib import Path
           import re
+          import shutil
           import subprocess
           import sys
 
@@ -737,11 +738,27 @@ jobs:
           _, manifest = _runtime(root)
           from validate_contracts import parse_frontmatter
 
+          # Do not let Windows search the candidate directory for git.exe.
+          temporary = Path(os.environ['RUNNER_TEMP']).resolve(strict=True)
+          if temporary.is_relative_to(root):
+              raise SystemExit('ORACLE_RUNTIME: runner temp must be outside the checkout')
+          folders = [Path(item) for item in os.environ['PATH'].split(os.pathsep)]
+          folders = [folder.resolve() for folder in folders if folder.is_absolute()
+                     and not folder.resolve().is_relative_to(root)]
+          name = 'git.exe' if os.name == 'nt' else 'git'
+          executable = next((found for folder in folders if (found := shutil.which(str(folder / name)))), None)
+          if executable is None or Path(executable).resolve().is_relative_to(root):
+              raise SystemExit('ORACLE_RUNTIME: installed Git is unavailable')
+          environment = dict(os.environ, PATH=os.pathsep.join(map(str, folders)))
+
+          def git(*args, data=None):
+              return subprocess.check_output([executable, '--no-replace-objects', '-C', str(root), *args],
+                                             input=data, cwd=temporary, env=environment, timeout=30)
+
           # Read the approved contracts, not the candidate or a legacy command inventory.
           def approved_contracts():
-              git = ['git', '--no-replace-objects']
               tree = baseline if relative == '.' else baseline + ':' + relative
-              listing = subprocess.check_output([*git, 'ls-tree', '-z', tree])
+              listing = git('ls-tree', '-z', tree)
               files = []
               for entry in listing.split(b'\0'):
                   if not entry:
@@ -753,8 +770,7 @@ jobs:
                   if kind != b'blob' or mode not in (b'100644', b'100755'):
                       raise SystemExit('ORACLE_RUNTIME: expected regular approved contract')
                   files.append((name.decode('utf-8'), oid))
-              stream = io.BytesIO(subprocess.check_output([*git, 'cat-file', '--batch'],
-                  input=b''.join(oid + b'\n' for _, oid in files)))
+              stream = io.BytesIO(git('cat-file', '--batch', data=b''.join(oid + b'\n' for _, oid in files)))
               for name, oid in files:
                   actual, kind, size = stream.readline().split()
                   raw = stream.read(int(size))
@@ -763,8 +779,28 @@ jobs:
                   metadata, _ = parse_frontmatter(raw.decode('utf-8'))
                   yield directory / name, metadata
 
-          reports = list((Path(os.environ['RUNNER_TEMP']) / 'kdd-command-reports').glob('evidence-*.json'))
-          if len(reports) != 1:
+          def verified_count(metadata, row):
+              from oracle_execution import _invocation
+              _, _, selected = _invocation(metadata, root)
+              required = {metadata['tests']}
+              if sys.platform == 'win32' and 'windows_oracle' in metadata:
+                  required.add(metadata['windows_oracle'])
+              if not required.issubset(selected) or not set(selected).issubset(metadata['oracle_files']):
+                  raise ValueError('runtime selection differs from the approved oracle inventory')
+              expected = {str((root / name).resolve()) for name in selected}
+              sources = row['runner_evidence']['files']
+              if not isinstance(sources, dict) or set(sources) != expected or len(expected) != len(selected):
+                  raise ValueError('missing, duplicate or unexpected oracle sources')
+              total = 0
+              for source, item in sources.items():
+                  if (item.get('ok') is not True or type(item.get('skipped')) is not int or item['skipped'] != 0
+                          or type(item.get('executed')) is not int or item['executed'] < 1):
+                      raise ValueError('failed, omitted or empty oracle: ' + ascii(source))
+                  total += item['executed']
+              return total
+
+          reports = list((temporary / 'kdd-command-reports').glob('evidence-*.json'))
+          if len(reports) != 1 or reports[0].resolve().is_relative_to(root):
               raise SystemExit('ORACLE_RUNTIME: expected exactly one command report')
           report = json.loads(reports[0].read_text(encoding='utf-8'))
           if (manifest['trusted_ref'] != runtime or report.get('trusted_runtime_ref') != runtime
@@ -784,10 +820,8 @@ jobs:
                   continue
               if 'oracle_execution.py' not in manifest['files'] or row.get('runner') != metadata['test_runner']:
                   raise SystemExit(error + 'review and update KDD_TRUSTED_RUNTIME_REF for managed oracles')
-              from oracle_execution import _invocation, _verified_count
               try:
-                  _, _, selected = _invocation(metadata, root)
-                  count = _verified_count(row['runner_evidence'], selected, root)
+                  count = verified_count(metadata, row)
                   if type(row.get('executed_tests')) is not int or row['executed_tests'] != count or count < 1:
                       raise ValueError('inconsistent executed test count')
               except (AttributeError, KeyError, TypeError, ValueError) as exc:

@@ -524,13 +524,32 @@ def _approved_process_runner(root, commit, content):
         yield module.run
 
 
-_ORACLE_AUDIT = """import json,sys
+def _profile_input(context, entries, request):
+    # Read the inventory from approved bytes, never the working copy. The
+    # parser and inventory helper belong to the same isolated frozen bundle.
+    contracts = {entry['contract']: context['approved'][entry['contract']].decode('utf-8')
+                 for entry in entries}
+    return json.dumps([request, context['policy']['protected'], contracts])
+
+
+_PROFILE_INPUT = """import json,sys
 from pathlib import Path
 sys.path.insert(0,sys.argv[1])
-import mutation_audit as audit
+from validate_contracts import parse_frontmatter
+request,protected,contracts=json.loads(Path(sys.argv[3]).read_text(encoding='utf-8'))
+for contract in contracts.values():
+    metadata,_=parse_frontmatter(contract)
+    if isinstance(metadata,dict) and 'oracle_files' in metadata:
+        from oracle_inventory import inventory_paths
+        if not set(inventory_paths(metadata)).issubset(protected):
+            raise SystemExit('INVENTORY_POLICY: every inventoried oracle file must be protected')
+"""
+
+
+_ORACLE_AUDIT = _PROFILE_INPUT + """import mutation_audit as audit
 if not hasattr(audit,'_review_policy'):
     raise SystemExit('ORACLE_UNSUPPORTED: frozen runner predates required oracle reviews')
-result=audit._review_policy(sys.argv[2],json.loads(Path(sys.argv[3]).read_text(encoding='utf-8')))
+result=audit._review_policy(sys.argv[2],request)
 print(json.dumps(result,ensure_ascii=True,sort_keys=True))
 raise SystemExit(0 if result['ok'] else 1)
 """
@@ -581,6 +600,8 @@ def _stable_review_targets(root, targets):
 
 
 def _oracle_receipt(result):
+    if result.returncode and (result.stderr or '').startswith('INVENTORY_POLICY:'):
+        raise Rejected('ORACLE_POLICY: every inventoried oracle file must be protected')
     try:
         data = json.loads(result.stdout)
     except (ValueError, TypeError) as error:
@@ -632,7 +653,7 @@ def _oracle_pass(root, context, iteration):
     try:
         with _oracle_bundle(root, context) as bundle:
             payload = bundle / 'policy.json'
-            payload.write_text(json.dumps(context['policy']), encoding='utf-8')
+            payload.write_text(_profile_input(context, entries, context['policy']), encoding='utf-8')
             try:
                 result = context['run']([sys.executable, '-I', '-S', '-c', _ORACLE_AUDIT,
                                         str(bundle), str(root), str(payload)], cwd=root, capture_output=True,
@@ -644,14 +665,10 @@ def _oracle_pass(root, context, iteration):
         raise Rejected('ORACLE_INCONCLUSIVE: required review runner could not complete') from error
 
 
-_CONTROL_AUDIT = """import json,sys
-from pathlib import Path
-sys.path.insert(0,sys.argv[1])
-import validate_budgets as measure
+_CONTROL_AUDIT = _PROFILE_INPUT + """import validate_budgets as measure
 if not hasattr(measure,'measure_required'):
     raise SystemExit('CONTROL_UNSUPPORTED: frozen runner predates required measurement')
-entry=json.loads(Path(sys.argv[3]).read_text(encoding='utf-8'))
-path=Path(sys.argv[2])/entry['contract']
+path=Path(sys.argv[2])/request['contract']
 report=measure.measure_required(str(path.parent),sys.argv[2],path.stem)
 print(json.dumps(report,ensure_ascii=True,sort_keys=True))
 raise SystemExit(0 if report['status']=='PASS' else 1)
@@ -681,6 +698,8 @@ def _control_failure(code, message):
 
 
 def _control_result(completed):
+    if completed.returncode and (completed.stderr or '').startswith('INVENTORY_POLICY:'):
+        return _control_failure('CONTROL_POLICY', 'every inventoried oracle file must be protected')
     try:
         report = json.loads(completed.stdout)
     except (ValueError, TypeError):
@@ -700,7 +719,7 @@ def _control_run(root, context, entry):
     try:
         with _control_bundle(root, context) as bundle:
             payload = bundle / 'entry.json'
-            payload.write_text(json.dumps(entry), encoding='utf-8')
+            payload.write_text(_profile_input(context, [entry], entry), encoding='utf-8')
             completed = context['run']([sys.executable, '-I', '-S', '-c', _CONTROL_AUDIT,
                 str(bundle), str(root), str(payload)], cwd=root, capture_output=True,
                 text=True, encoding='utf-8', errors='replace', timeout=120)

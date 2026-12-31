@@ -1061,17 +1061,24 @@ def _ready(root, task, options, head):
     contract_metadata(root, task, head)
 
 
+def _branch_collision(ref, other):
+    if os.name == 'nt':
+        ref, other = ref.casefold(), other.casefold()
+    return ref == other or ref.startswith(other + '/') or other.startswith(ref + '/')
+
+
 def _start(root, task, options, head):
     contract_metadata(root, task, head)
     task['assignee'] = options.get('assignee', '')
     branch = task['branch']
-    exists = branch in git(root, 'for-each-ref', '--format=%(refname:short)', 'refs/heads/').splitlines()
+    ref = 'refs/heads/' + branch
+    heads = git(root, 'for-each-ref', '--format=%(refname)', 'refs/heads/').splitlines()
     if task['branch_base']:
-        if not exists or not ancestor(root, task['branch_base'], commit_sha(root, branch)):
+        if ref not in heads or not ancestor(root, task['branch_base'], commit_sha(root, ref)):
             raise TaskError('TASK_BRANCH: original task branch is missing or rewritten')
         return None
-    if exists:
-        raise TaskError('TASK_BRANCH: refusing to replace an existing branch')
+    if any(_branch_collision(ref, other) for other in heads):
+        raise TaskError('TASK_BRANCH: refusing to replace or overlap an existing branch')
     task['branch_base'] = head
     return branch
 

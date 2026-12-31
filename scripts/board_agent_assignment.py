@@ -412,6 +412,23 @@ def _remember_start(path, record, commit):
         _save(path, record)
 
 
+def _start_receipt(path, record):
+    return journal.safe_path(path.parent, f"{path.stem}-{record['assignment_id']}.start")
+
+
+def _acknowledge_start(path, record, commit):
+    try:
+        _remember_start(path, record, commit)
+    except OSError:
+        # The locked publisher knows the exact OID. Preserve it independently
+        # if both replacements of the assignment record failed.
+        with _start_receipt(path, record).open('xb') as receipt:
+            receipt.write(commit.encode('ascii'))
+            receipt.flush()
+            os.fsync(receipt.fileno())
+        raise
+
+
 def _record_start(root, path, record):
     journal._clean_main(root, _start_parent(record))
     head, task, changes, publication = journal._plan_mutation(
@@ -434,16 +451,25 @@ def _record_start(root, path, record):
     except (TaskError, OSError, ValueError, subprocess.SubprocessError):
         started = _published_start(root, record)
         if started:
-            _remember_start(path, record, started)
+            _acknowledge_start(path, record, started)
         raise
-    _remember_start(path, record, commit)
+    _acknowledge_start(path, record, commit)
 
 
 def _start_assignment(root, path, record):
     _agent_command()
     _scratch_parent(root)
     if record['started_main'] is None:
-        _record_start(root, path, record)
+        try:
+            receipt = _start_receipt(path, record).read_bytes()
+        except FileNotFoundError:
+            _record_start(root, path, record)
+        else:
+            # Task fields alone cannot distinguish a manual or replaced start.
+            started = _published_start(root, record)
+            _require(started and receipt == started.encode('ascii'),
+                     'TASK_RACE', 'published start no longer matches its receipt')
+            record['started_main'] = started
     journal._clean_main(root, record['started_main'])
     _require_idle_branch(root, record)
     record.update(state='working', owner=_owner(os.getpid()))

@@ -41,6 +41,12 @@ El [control de evidencia del ejecutor](contracts/ci-oracle-runtime.md) lee los
 contratos del baseline aprobado en Git y contrasta el reporte unico de commands.
 Un exit 0 solo basta para contratos historicos sin test_runner. Para un contrato
 gestionado exige runner, comando y cobertura positiva sin omisiones por archivo.
+El [perimetro de evidencia](contracts/ci-evidence-perimeter.md) usa Git instalado
+fuera del checkout. Rechaza fuentes adicionales y exige la variante nativa en
+Windows aunque el selector historico no la conozca. La vigencia depende del
+directorio temporal limpio del job y de la reserva exclusiva de un nombre UUID
+por el productor --report-dir. El paso exige un solo informe; el nombre por si
+solo no autentica el origen ni demuestra cuando se produjo.
 Si aparece ORACLE_RUNTIME no se debe quitar test_runner: revisar el SHA del
 runtime, probarlo con el baseline y rotar KDD_TRUSTED_RUNTIME_REF solo tras
 [aprobacion independiente](approval-registry.md). Verificar de nuevo en ambos
