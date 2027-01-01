@@ -399,7 +399,9 @@ print(json.dumps({'artifacts': artifacts, 'nodes': nodes, 'binary': sorted(binar
 """
 
 
-def _task_manifest(root, commit, policy, approved, cache):
+def _task_manifest(context):
+    root, commit = context['root'], context['commit']
+    policy, approved, cache = context['policy'], context['approved'], context['cache']
     head = git(root, 'rev-parse', '--verify', 'HEAD^{commit}').decode('ascii').strip()
     if head in cache:
         return cache[head]
@@ -434,10 +436,12 @@ def _task_manifest(root, commit, policy, approved, cache):
     return cache[head]
 
 
-def _generated_integrity(root, commit, policy, approved, cache):
+def _generated_integrity(context):
+    root, commit = context['root'], context['commit']
+    policy, approved = context['policy'], context['approved']
     if 'generated_task_evidence' not in policy:
         return set(), set()
-    artifacts, manifest, binary = _task_manifest(root, commit, policy, approved, cache)
+    artifacts, manifest, binary = _task_manifest(context)
     indices = _objects(root, [':' + name for name in manifest], allow_missing=True)
     for name, expected in manifest.items():
         path = safe_path(root, name)
@@ -484,12 +488,13 @@ def _protected_integrity(root, approved, exact_paths=()):
             raise Rejected('Protected index changed: ' + name)
 
 
-def integrity(root, commit, policy, approved, cache=None):
+def _integrity_context(context):
+    root, commit = context['root'], context['commit']
+    policy, approved, cache = context['policy'], context['approved'], context['cache']
     for field in ('protected', 'implementation', 'pm'):
         for name in policy[field]:
             safe_path(root, name)
-    cache = {} if cache is None else cache
-    generated, binary = _generated_integrity(root, commit, policy, approved, cache)
+    generated, binary = _generated_integrity(context)
     exact_paths = binary.union(cache.get('oracle_exact_paths', ()))
     _protected_integrity(root, approved, exact_paths)
     committed = _committed_changes(root, commit)
@@ -501,6 +506,22 @@ def integrity(root, commit, policy, approved, cache=None):
             raise Rejected('Outside approved perimeter: ' + name)
 
 
+class _Integrity:
+    def __call__(self, root, *args, **options):
+        if len(args) not in (3, 4):
+            raise TypeError('integrity expects root, commit, policy and approved objects')
+        commit, policy, approved = args[:3]
+        if len(args) == 4 and 'cache' in options:
+            raise TypeError('integrity cache was supplied twice')
+        cache = args[3] if len(args) == 4 else options.pop('cache', None)
+        if options:
+            raise TypeError('Unexpected integrity options: ' + ', '.join(sorted(options)))
+        context = {'root': root, 'commit': commit, 'policy': policy, 'approved': approved,
+                   'cache': {} if cache is None else cache}
+        return _integrity_context(context)
+
+integrity = _Integrity()
+
 def _approved_regular(root, commit, name, label='process helper'):
     entry = git(root, 'ls-tree', commit, '--', name)
     header, separator, path = entry.rstrip(b'\n').partition(b'\t')
@@ -511,7 +532,8 @@ def _approved_regular(root, commit, name, label='process helper'):
 
 
 @contextmanager
-def _approved_module(root, commit, path, content, label):
+def _approved_module(root, commit, artifact, content):
+    path, label = artifact
     _approved_regular(root, commit, path, label)
     with tempfile.TemporaryDirectory(prefix='kdd-approved-quality-') as directory:
         helper = Path(directory) / Path(path).name
@@ -533,7 +555,7 @@ def _profile_inventory_policy(root, commit, policy, approved):
         return None
     path = 'scripts/validate_contracts.py'
     inventoried = []
-    with _approved_module(root, commit, path, approved[path], 'contract parser') as parser:
+    with _approved_module(root, commit, (path, 'contract parser'), approved[path]) as parser:
         for name in sorted(contracts):
             metadata, _ = parser.parse_frontmatter(approved[name].decode('utf-8'))
             if not isinstance(metadata, dict):
@@ -545,7 +567,7 @@ def _profile_inventory_policy(root, commit, policy, approved):
     helper = TASK_INVENTORY_MODULE
     if helper not in policy['protected']:
         raise Rejected(inventoried[0][1] + ': inventory requires protected ' + helper)
-    with _approved_module(root, commit, helper, approved[helper], 'inventory helper') as inventory:
+    with _approved_module(root, commit, (helper, 'inventory helper'), approved[helper]) as inventory:
         if not hasattr(inventory, 'inventory_paths'):
             raise Rejected('Approved inventory helper cannot list oracle files')
         for name, code, metadata in inventoried:
@@ -561,8 +583,8 @@ def _profile_exact_paths(root, commit, policy, approved):
         return set()
     if TASK_INVENTORY_MODULE not in policy['protected']:
         raise Rejected(required_by + ': inventory requires protected ' + TASK_INVENTORY_MODULE)
-    with _approved_module(root, commit, TASK_INVENTORY_MODULE, approved[TASK_INVENTORY_MODULE],
-                          'inventory helper') as inventory:
+    with _approved_module(root, commit, (TASK_INVENTORY_MODULE, 'inventory helper'),
+                          approved[TASK_INVENTORY_MODULE]) as inventory:
         if not hasattr(inventory, 'approved_binary_paths'):
             raise Rejected('Approved inventory helper cannot determine binary attributes')
         return inventory.approved_binary_paths(lambda *args: git(root, *args), commit, policy['protected'])
@@ -704,7 +726,8 @@ def _oracle_pass(root, context, iteration):
                                         text=True, encoding='utf-8', errors='replace', timeout=timeout)
                 return _oracle_reports(result, context, iteration)
             finally:
-                integrity(root, context['commit'], context['policy'], context['approved'], context['cache'])
+                integrity(root, context['commit'], context['policy'], context['approved'],
+                          cache=context['cache'])
     except (OSError, subprocess.SubprocessError) as error:
         raise Rejected('ORACLE_INCONCLUSIVE: required review runner could not complete') from error
 
@@ -838,7 +861,8 @@ def _required_pass(root, context, iteration):
             targets.update(measured)
             _stable_control_targets(root, targets)
         finally:
-            integrity(root, context['commit'], context['policy'], context['approved'], context['cache'])
+            integrity(root, context['commit'], context['policy'], context['approved'],
+                          cache=context['cache'])
     return targets
 
 
@@ -862,18 +886,20 @@ def _run_check(root, context, check, iteration):
     try:
         result = context['run'](check['argv'], cwd=root, timeout=check['timeout'], shell=False)
     finally:
-        integrity(root, context['commit'], context['policy'], context['approved'], context['cache'])
+        integrity(root, context['commit'], context['policy'], context['approved'],
+                          cache=context['cache'])
         _stable_review_targets(root, context['oracle_targets'])
         _stable_control_targets(root, context['control_targets'])
     if result.returncode:
         raise Rejected('Check failed: %s (exit %s)' % (check['name'], result.returncode))
 
 
-def _checks(root, commit, policy, approved, run):
-    cache = {'oracle_exact_paths': _profile_exact_paths(root, commit, policy, approved)}
-    integrity(root, commit, policy, approved, cache)
-    context = {'commit': commit, 'policy': policy, 'approved': approved, 'run': run, 'cache': cache,
-               'oracle_targets': {}, 'control_targets': {}}
+def _checks(context):
+    root, policy = context['root'], context['policy']
+    context['cache']['oracle_exact_paths'] = _profile_exact_paths(
+        root, context['commit'], policy, context['approved'])
+    integrity(root, context['commit'], context['policy'], context['approved'],
+                          cache=context['cache'])
     if 'oracle_reviews' not in policy:
         print('LIMIT quality: oracle assurance not requested', flush=True)
     if 'required_controls' not in policy:
@@ -899,8 +925,11 @@ def approve(root, policy_path, reference, *, require_oracle_reviews=False):
     objects = _objects(root, [commit + ':' + name for name in policy['protected']] + [helper])
     approved = {name: objects[commit + ':' + name] for name in policy['protected']}
     approved[policy_path] = raw
-    with _approved_module(root, commit, 'scripts/process_tree.py', objects[helper], 'process helper') as runner:
-        _checks(root, commit, policy, approved, runner.run)
+    with _approved_module(root, commit, ('scripts/process_tree.py', 'process helper'),
+                          objects[helper]) as runner:
+        context = {'root': root, 'commit': commit, 'policy': policy, 'approved': approved,
+                   'run': runner.run, 'cache': {}, 'oracle_targets': {}, 'control_targets': {}}
+        _checks(context)
     print('PASS quality: integrity, perimeter and all checks verified twice', flush=True)
 
 

@@ -1076,6 +1076,18 @@ def _direct_branch(root, ref):
     return fields[1], fields[3]
 
 
+def _finish_branch_tip(root, branch):
+    reference = 'refs/heads/' + branch
+    tip, worktree = _direct_branch(root, reference)
+    if tip is None:
+        return tip, worktree
+    try:
+        alias = git(root, 'rev-parse', '--verify', '--end-of-options', branch + '^{commit}')
+    except TaskError:
+        alias = ''
+    # A short name can resolve to a tag; only the literal branch ref is authoritative.
+    return (alias if alias == tip else tip), worktree
+
 def _start(root, task, options, head):
     contract_metadata(root, task, head)
     task['assignee'] = options.get('assignee', '')
@@ -1501,8 +1513,7 @@ def _finish(root, task, options, head):
     evidence = 'docs/task-evidence/{}-{}.json'.format(task['task_id'], head)
     if safe_path(root, evidence).exists():
         raise TaskError('TASK_EVIDENCE: refusing to overwrite an existing artifact')
-    branch = 'refs/heads/' + task['branch']
-    tip, _ = _direct_branch(root, branch)
+    tip, _ = _finish_branch_tip(root, task['branch'])
     if tip is None or tip == task['branch_base']:
         raise TaskError('TASK_INTEGRATION: task branch has no preserved implementation')
     first, second = _chain_ancestry(root, task['branch_base'], tip, head)
@@ -1523,7 +1534,7 @@ def _finish(root, task, options, head):
             raise TaskError('TASK_ACCEPTANCE: approved contract does not declare acceptance_policy')
         report = proof.execute(metadata, root, options.get('timeout', 120))
     _clean_main(root, head)
-    if _direct_branch(root, branch)[0] != tip:
+    if _finish_branch_tip(root, task['branch'])[0] != tip:
         raise TaskError('TASK_RACE: implementation tip changed during verification')
     contract_metadata(root, task, head)
     _finish_artifacts(root, task, metadata, head)

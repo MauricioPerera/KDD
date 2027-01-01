@@ -120,6 +120,7 @@ Bienvenido a la base de conocimiento del proyecto. El formato de los nodos está
   - [Calidad de producto en proyectos nuevos](./contracts/bootstrap-product-quality-ci.md)
   - [Gate de secretos filtrados en codigo generado (Nivel 1)](./contracts/secret-scan-gate.md)
   - [Estados de evidencia opcional en CI](./contracts/optional-evidence.md)
+  - [Resumen de evidencia de ejemplo con validador omitido](./contracts/optional-evidence-summary.md)
   - [Remediacion de seguridad y WebMCP del tablero](./contracts/board-security-remediation.md)
   - [Plugin seguro de Codex para KDD](./contracts/kdd-codex-plugin.md)
   - [Ejemplo multi-lenguaje: greet en Node.js](./contracts/example-node-greet.md)
@@ -418,5 +419,6 @@ Bienvenido a la base de conocimiento del proyecto. El formato de los nodos está
 
 - [Lectura conjunta de nodo y diario en Board](contracts/board-task-snapshot.md)
 
+- [Reporte de duración condicionado al runner CI](contracts/ci-init-command-timing.md)
 - [Lecturas agrupadas en ready y finish de tareas Git](contracts/task-transition-read-cost.md)
 - [Semillas privadas de tareas Git](contracts/task-fixture-stage-reuse.md)
