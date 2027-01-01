@@ -96,7 +96,7 @@ def _contract_paths(contracts_dir, repo_root, selector):
         # Path normalizes away './'; only a bare name implies contracts_dir.
         explicit = '/' in value or selected.parent != Path('.')
         if explicit:
-            if any(part in ('.', '..') for part in value.split('/')):
+            if '..' in value.split('/'):
                 return []
             try:
                 resolved = (Path(repo_root).resolve() / selected).resolve()
