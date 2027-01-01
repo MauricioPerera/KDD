@@ -835,7 +835,7 @@ jobs:
                           raise ValueError('runner source paths must be absolute')
                       canonical_sources.append(os.path.normcase(str(path.resolve(strict=True))))
               except (OSError, RuntimeError, ValueError):
-                  raise ValueError('invalid runner evidence source path')
+                  raise ValueError('missing, duplicate or unexpected oracle sources')
               if (len(canonical_sources) != len(sources) or set(canonical_sources) != expected
                       or len(expected) != len(required)):
                   raise ValueError('missing, duplicate or unexpected oracle sources')
