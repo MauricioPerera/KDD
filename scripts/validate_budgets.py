@@ -95,8 +95,15 @@ def _contract_paths(contracts_dir, repo_root, selector):
         selected = Path(value if value.endswith('.md') else value + '.md')
         # Path normalizes away './'; only a bare name implies contracts_dir.
         explicit = '/' in value or selected.parent != Path('.')
-        if explicit and (Path(repo_root).resolve() / selected).parent != directory:
-            return []
+        if explicit:
+            if any(part in ('.', '..') for part in value.split('/')):
+                return []
+            try:
+                resolved = (Path(repo_root).resolve() / selected).resolve()
+            except (OSError, RuntimeError, ValueError):
+                return []
+            if resolved.parent != directory:
+                return []
         filename = selected.name
     return [path for path in sorted(directory.iterdir(), key=lambda item: item.name)
             if path.name.endswith('.md') and not path.name.startswith('TEMPLATE-')

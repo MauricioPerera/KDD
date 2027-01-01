@@ -823,9 +823,21 @@ jobs:
               argv = row['instrumented_argv']
               if not isinstance(argv, list) or not argv or not all(isinstance(arg, str) for arg in argv):
                   raise ValueError('missing instrumented argument vector')
-              expected = {str((root / name).resolve()) for name in required}
+              expected = {os.path.normcase(str((root / name).resolve())) for name in required}
               sources = row['runner_evidence']['files']
-              if not isinstance(sources, dict) or set(sources) != expected or len(expected) != len(required):
+              if not isinstance(sources, dict):
+                  raise ValueError('missing, duplicate or unexpected oracle sources')
+              try:
+                  canonical_sources = []
+                  for source in sources:
+                      path = Path(source)
+                      if not path.is_absolute():
+                          raise ValueError('runner source paths must be absolute')
+                      canonical_sources.append(os.path.normcase(str(path.resolve(strict=True))))
+              except (OSError, RuntimeError, ValueError):
+                  raise ValueError('invalid runner evidence source path')
+              if (len(canonical_sources) != len(sources) or set(canonical_sources) != expected
+                      or len(expected) != len(required)):
                   raise ValueError('missing, duplicate or unexpected oracle sources')
               total = 0
               for source, item in sources.items():
