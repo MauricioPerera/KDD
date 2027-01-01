@@ -109,7 +109,8 @@ class WindowsBoardRouting(unittest.TestCase):
         preview = "github.event_name == 'pull_request' && " + NATIVE_REPO
         cases = {
             "Run each contract's test_command": COMMAND,
-            'Report init command duration': COMMAND + ' && always() && ' + NATIVE_REPO,
+            'Report init command duration': (COMMAND + ' && always() && ' + NATIVE_REPO +
+                                           " && steps.contract-command-tests.outcome != 'skipped'"),
             'Run unit tests (1/2)': SUITE,
             'Run unit tests (2/2)': SUITE,
             'Prepare Python suite coverage': SUITE + ' && ' + NATIVE_REPO,

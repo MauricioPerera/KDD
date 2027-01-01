@@ -217,6 +217,7 @@ Bienvenido a la base de conocimiento del proyecto. El formato de los nodos está
 - [Perfil compartido de ejecucion](./contracts/gate-execution-profile.md)
 - [Pages en PR antes de fusionar](./pages-pr-validation.md)
 - [Contrato de build real de Pages en PR](./contracts/pages-pr-build.md)
+- [Límite del snapshot de Pages](./contracts/pages-memory-budget.md)
 - [Inventario verificable del CI en Pages](./pages-ci-inventory.md)
 - [Contador de Pages y discovery estricto](./contracts/pages-inventory.md)
 - [Transporte del inventario entre CI y Pages](./contracts/pages-inventory-ci.md)

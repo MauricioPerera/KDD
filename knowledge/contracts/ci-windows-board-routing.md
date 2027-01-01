@@ -12,7 +12,7 @@ test_command: 'python -m unittest tests.test_ci_windows_board_routing'
 test_runner: python-unittest
 test_scope: infrastructure
 tests: tests/test_ci_windows_board_routing.py
-tests_sha256: 'bee8ef8b5057a847f702028d47328db7543f421dfe3dc6e2528a9b8812eb09d2'
+tests_sha256: '43eddcd3306856907c2d58196c7fcf48004187242a5778f7741b62e6f3d9c086'
 oracle_files: ['tests/test_ci_windows_board_routing.py', 'tests/__init__.py']
 budget:
   cyclomatic_max: 12
@@ -51,7 +51,8 @@ y el resto de sus controles tal como el perfil anterior.
 
 Los productores mantienen los mismos comandos y workers. Los pasos
 de suites, cobertura, Pages y aceptacion excluyen solo win_contracts.
-El gate de comandos y su reporte init excluyen solo win_suite.
+El gate de comandos y su reporte init excluyen solo win_suite. El reporte init se omite tambien cuando el paso productor quedo skipped,
+segun el [contrato de temporizacion](ci-init-command-timing.md).
 La comprobacion de post-init permanece al terminar las suites y excluye
 solo win_contracts. El workflow conserva los controles de proteccion,
 pins, permisos y el perfil Ubuntu. Full conserva los nombres previos
