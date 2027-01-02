@@ -14,6 +14,7 @@ budget:
   nesting_max: 8
 tests: tests/test_postinit_fixture_config.py
 tests_sha256: '03e2e975df68e3cb64cca231591a423dc537a1292780e445d53939485976028a'
+oracle_files: ['tests/test_postinit_fixture_config.py', 'tests/test_fixture_preparation.py', 'tests/test_task_git.py', 'scripts/trusted_ci.py', 'tests/__init__.py']
 touch_only: ['tests/test_task_approval_identity.py', 'tests/test_task_history_read_cost.py', 'tests/test_task_worktree_integration.py', 'tests/test_generated_task_evidence.py', 'tests/test_ci_trusted_execution.py', 'tests/test_group_contracts.py', 'tests/test_traceability_contract_batch.py', 'tests/test_traceability_model.py', 'tests/test_baseline_git_batch.py', 'tests/test_baseline_inventory_batch.py', 'tests/test_git_reader_ref_cache.py', 'tests/test_verify_quality_complexity.py', 'tests/test_guard_pr_baseline.py', 'tests/test_trusted_change_review.py', 'tests/test_verify_quality.py']
 deps_allowed: ['stdlib', 'git', 'test_fixture_preparation']
 forbids: ['network', 'llm']

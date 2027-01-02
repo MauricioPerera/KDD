@@ -16,6 +16,7 @@ budget:
   params_max: 5
 tests: tests/test_ci_module_order.py
 tests_sha256: '3455aa66dc065deb60ae7a3234ce7a897be4fa39d6c85fdfc1cf2c8fe57366fd'
+oracle_files: ['tests/test_ci_module_order.py', 'scripts/init_project.py', 'scripts/bootstrap_transaction.py', 'scripts/process_tree.py', '.github/workflows/validate.yml', 'tests/__init__.py']
 touch_only: ['scripts/run_test_suite.py']
 deps_allowed: ['stdlib']
 forbids: ['network', 'llm']

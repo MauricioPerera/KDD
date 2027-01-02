@@ -1061,17 +1061,45 @@ def _ready(root, task, options, head):
     contract_metadata(root, task, head)
 
 
+def _branch_collision(ref, other):
+    if os.name == 'nt':
+        ref, other = ref.casefold(), other.casefold()
+    return ref == other or ref.startswith(other + '/') or other.startswith(ref + '/')
+
+
+def _direct_branch(root, ref):
+    # Read one literal ref, never the abbreviated revision search (tags first).
+    layout = '--format=%(refname)%00%(objectname)%00%(symref)%00%(worktreepath)'
+    fields = git(root, 'for-each-ref', layout, ref).split('\0')
+    if len(fields) != 4 or fields[0] != ref or fields[2]:
+        return None, None
+    return fields[1], fields[3]
+
+
+def _finish_branch_tip(root, branch):
+    reference = 'refs/heads/' + branch
+    tip, worktree = _direct_branch(root, reference)
+    if tip is None:
+        return tip, worktree
+    try:
+        alias = git(root, 'rev-parse', '--verify', '--end-of-options', branch + '^{commit}')
+    except TaskError:
+        alias = ''
+    # A short name can resolve to a tag; only the literal branch ref is authoritative.
+    return (alias if alias == tip else tip), worktree
+
 def _start(root, task, options, head):
     contract_metadata(root, task, head)
     task['assignee'] = options.get('assignee', '')
     branch = task['branch']
-    exists = branch in git(root, 'for-each-ref', '--format=%(refname:short)', 'refs/heads/').splitlines()
+    ref = 'refs/heads/' + branch
+    heads = git(root, 'for-each-ref', '--format=%(refname)', 'refs/heads/').splitlines()
     if task['branch_base']:
-        if not exists or not ancestor(root, task['branch_base'], commit_sha(root, branch)):
+        if ref not in heads or not ancestor(root, task['branch_base'], commit_sha(root, ref)):
             raise TaskError('TASK_BRANCH: original task branch is missing or rewritten')
         return None
-    if exists:
-        raise TaskError('TASK_BRANCH: refusing to replace an existing branch')
+    if any(_branch_collision(ref, other) for other in heads):
+        raise TaskError('TASK_BRANCH: refusing to replace or overlap an existing branch')
     task['branch_base'] = head
     return branch
 
@@ -1485,8 +1513,8 @@ def _finish(root, task, options, head):
     evidence = 'docs/task-evidence/{}-{}.json'.format(task['task_id'], head)
     if safe_path(root, evidence).exists():
         raise TaskError('TASK_EVIDENCE: refusing to overwrite an existing artifact')
-    tip = commit_sha(root, task['branch'])
-    if tip == task['branch_base']:
+    tip, _ = _finish_branch_tip(root, task['branch'])
+    if tip is None or tip == task['branch_base']:
         raise TaskError('TASK_INTEGRATION: task branch has no preserved implementation')
     first, second = _chain_ancestry(root, task['branch_base'], tip, head)
     if not first:
@@ -1506,7 +1534,7 @@ def _finish(root, task, options, head):
             raise TaskError('TASK_ACCEPTANCE: approved contract does not declare acceptance_policy')
         report = proof.execute(metadata, root, options.get('timeout', 120))
     _clean_main(root, head)
-    if commit_sha(root, task['branch']) != tip:
+    if _finish_branch_tip(root, task['branch'])[0] != tip:
         raise TaskError('TASK_RACE: implementation tip changed during verification')
     contract_metadata(root, task, head)
     _finish_artifacts(root, task, metadata, head)
@@ -1600,7 +1628,7 @@ def _publish(root, head, changes, publication):
     except BaseException:
         if commit_sha(root, 'HEAD') == head:
             _restore(root, backups)
-            if created and commit_sha(root, branch) == head:
+            if created and _direct_branch(root, 'refs/heads/' + branch) == (head, ''):
                 git(root, 'branch', '-d', branch)
         raise
 
@@ -1614,7 +1642,8 @@ def mutate(repo_root, operation, task_id, options):
         return _mutate_locked(root, operation, task_id, options)
 
 
-def _mutate_locked(root, operation, task_id, options):
+def _plan_mutation(root, operation, task_id, options):
+    """Validate and render the transition under the journal lock, without publishing it."""
     head, nodes, before, task, body = _prepare(root, operation, task_id, options)
     expected = {'ready': 'backlog', 'start': 'ready', 'block': 'in_progress',
                 'resume': 'needs_human_input', 'finish': 'in_progress'}
@@ -1637,5 +1666,10 @@ def _mutate_locked(root, operation, task_id, options):
         if '(./tasks/)' not in content and '(tasks/)' not in content:
             changes['knowledge/index.md'] = (content.rstrip() + '\n\n- [Tasks](./tasks/)\n').encode('utf-8')
     publication = (branch, 'chore({}): {}'.format(task_id.lower(), operation))
+    return head, task, changes, publication
+
+
+def _mutate_locked(root, operation, task_id, options):
+    head, task, changes, publication = _plan_mutation(root, operation, task_id, options)
     revision = _publish(root, head, changes, publication)
     return {'commit': revision, 'task': task}

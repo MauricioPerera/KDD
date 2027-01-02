@@ -265,9 +265,34 @@ def _branch(task):
     return 'refs/heads/' + task['branch']
 
 
+def _require_free_name(root, record):
+    # Unborn worktree branches do not appear in for-each-ref.
+    branch = record['branch']
+    entries = journal.git(root, 'worktree', 'list', '--porcelain', '-z').split('\0')
+    reserved = (entry[7:] for entry in entries if entry.startswith('branch '))
+    _require(not any(journal._branch_collision(branch, ref) for ref in reserved),
+             'TASK_BRANCH', 'a worktree already reserves the task branch')
+    # Ask Git itself about dangling symrefs and namespace conflicts. Never
+    # commit the probe or fire transaction hooks; real publication is unchanged.
+    probe = f"start\ncreate {branch} {record['branch_base']}\nprepare\nabort\n"
+    with tempfile.TemporaryDirectory(dir=_scratch_parent(root)) as empty:
+        try:
+            _git_bytes(root, '-c', 'core.hooksPath=' + empty, 'update-ref', '--no-deref',
+                       '--stdin', data=probe.encode('ascii'))
+        except TaskError as exc:
+            raise TaskError('TASK_BRANCH: task branch name is not available') from exc
+
+
+def _require_idle_branch(root, record):
+    _require(journal._direct_branch(root, record['branch']) == (record['branch_base'], ''),
+             'TASK_RACE', 'task branch changed, is symbolic or is checked out')
+
+
 def _publish_proposal(root, path, record, changes):
     with _locked(root):
         head = journal.commit_sha(root, MAIN)
+        _require(head == record['started_main'] and _read(path) == record,
+                 'TASK_RACE', 'main or assignment changed during delegation')
         task = _task(root, record['task_id'], head)
         _require(task['status'] == 'in_progress' and task['approved_ref'] == record['approved_ref']
                  and task['branch_base'] == record['branch_base'],
@@ -280,9 +305,10 @@ def _publish_proposal(root, path, record, changes):
         proposal = _proposal(root, record, changes)
         journal.contract_metadata(root, task, proposal, committed_only=True)
         journal.task_perimeter(root, task, proposal, proposal)
+        _require_idle_branch(root, record)
         record['proposed_commit'] = proposal
         _save(path, record)
-        journal.git(root, 'update-ref', _branch(task), proposal, record['branch_base'])
+        journal.git(root, 'update-ref', '--no-deref', record['branch'], proposal, record['branch_base'])
         record['state'] = 'proposed'
         try:
             _save(path, record)
@@ -291,10 +317,15 @@ def _publish_proposal(root, path, record, changes):
             pass
 
 
+def _owns_work(record, assignment_id):
+    return (record and record['assignment_id'] == assignment_id and record['state'] == 'working'
+            and record['owner'] == _owner(os.getpid()))
+
+
 def _work(root, path, assignment_id):
     with _locked(root):
         record = _read(path)
-        if not record or record['assignment_id'] != assignment_id or record['owner'] != _owner(os.getpid()):
+        if not _owns_work(record, assignment_id):
             return
     try:
         changes = _run_agent(root, record, path)
@@ -303,8 +334,14 @@ def _work(root, path, assignment_id):
         code = str(error).partition(':')[0] if isinstance(error, TaskError) else 'TASK_AGENT_FAILED'
         with _locked(root):
             current = _read(path)
-            if current and current['assignment_id'] == assignment_id:
-                current.update(state='failed', error_code=code, proposed_commit=None)
+            # A manual reassignment changes the journal, not the private record.
+            if (_owns_work(current, assignment_id)
+                    and current['started_main'] == record['started_main'] == journal.commit_sha(root, MAIN)):
+                branch, _ = journal._direct_branch(root, current['branch'])
+                if current['proposed_commit'] and branch == current['proposed_commit']:
+                    current['state'] = 'proposed'
+                else:
+                    current.update(state='failed', error_code=code, proposed_commit=None)
                 _save(path, current)
 
 
@@ -340,14 +377,14 @@ def _view(root, record):
     if state != 'working':
         return result
     proposal = record['proposed_commit']
-    if proposal and journal.commit_sha(root, record['branch']) == proposal:
+    if proposal and journal._direct_branch(root, record['branch'])[0] == proposal:
         result['state'] = 'proposed'
     elif not _owner_active(record):
         result.update(state='failed', error_code='TASK_AGENT_INTERRUPTED', proposed_commit=None)
     return result
 
 
-def _new_record(root, path, task_id, approved):
+def _new_record(root, task_id, approved):
     head = journal._clean_main(root)
     task = _task(root, task_id, head)
     _require(task['status'] == 'ready' and task['approved_ref'] == approved,
@@ -360,32 +397,36 @@ def _new_record(root, path, task_id, approved):
              'TASK_APPROVAL', 'workspace contract differs from the approved bytes')
     _agent_command()
     _scratch_parent(root)
-    record = dict(assignment_id=str(uuid4()), task_id=task_id, approved_ref=approved, branch_base=head,
-                  started_main=None, branch=_branch(task), contract_sha256=_digest(contract),
-                  contract_path=task['contract'], touch_only=metadata['touch_only'],
-                  test_command=metadata['test_command'], state='starting', proposed_commit=None,
-                  owner=None)
-    _save(path, record)
-    return record
+    return dict(assignment_id=str(uuid4()), task_id=task_id, approved_ref=approved,
+                branch_base=task['branch_base'] or head, start_parent=head, started_main=None,
+                branch=_branch(task), contract_sha256=_digest(contract),
+                contract_path=task['contract'], touch_only=metadata['touch_only'],
+                test_command=metadata['test_command'], state='starting', proposed_commit=None,
+                owner=None)
 
 
 def _start_options(record):
     return dict(assignee='codex-ephemeral', reason='Board assignment ' + record['assignment_id'])
 
 
+def _start_parent(record):
+    # Older records only supported first starts, where the two commits coincide.
+    return record.get('start_parent', record['branch_base'])
+
+
 def _published_start(root, record):
     head = journal._clean_main(root)
-    base = record['branch_base']
-    if head == base or journal.git(root, 'show', '-s', '--format=%P', head) != base:
+    base, parent = record['branch_base'], _start_parent(record)
+    if head == parent or journal.git(root, 'show', '-s', '--format=%P', head) != parent:
         return None
     task_id = record['task_id']
-    if journal.git(root, 'diff', '--name-only', base, head, '--') != task_path(task_id):
+    if journal.git(root, 'diff', '--name-only', parent, head, '--') != task_path(task_id):
         return None
     task = _task(root, task_id, head)
     expected = dict(_start_options(record), status='in_progress',
                     approved_ref=record['approved_ref'], branch_base=base)
     if all(task[key] == value for key, value in expected.items()) and (
-            _branch(task) == record['branch'] and journal.commit_sha(root, record['branch']) == base):
+            _branch(task) == record['branch'] and journal._direct_branch(root, record['branch'])[0] == base):
         return head
     return None
 
@@ -399,26 +440,68 @@ def _remember_start(path, record, commit):
         _save(path, record)
 
 
-def _record_start(root, path, record):
-    journal._clean_main(root, record['branch_base'])
+def _start_receipt(path, record):
+    return journal.safe_path(path.parent, f"{path.stem}-{record['assignment_id']}.start")
+
+
+def _acknowledge_start(path, record, commit):
     try:
-        result = journal._mutate_locked(root, 'start', record['task_id'], _start_options(record))
+        _remember_start(path, record, commit)
+    except OSError:
+        # The locked publisher knows the exact OID. Preserve it independently
+        # if both replacements of the assignment record failed.
+        with _start_receipt(path, record).open('xb') as receipt:
+            receipt.write(commit.encode('ascii'))
+            receipt.flush()
+            os.fsync(receipt.fileno())
+        raise
+
+
+def _record_start(root, path, record):
+    journal._clean_main(root, _start_parent(record))
+    head, task, changes, publication = journal._plan_mutation(
+        root, 'start', record['task_id'], _start_options(record))
+    _require(head == _start_parent(record) and task['branch_base'] == record['branch_base']
+             and _branch(task) == record['branch'], 'TASK_RACE', 'task changed before assignment')
+    if publication[0] is not None:
+        _require_free_name(root, record)
+    else:
+        # A manual start can predate the acceptance policy now present on main.
+        _require_idle_branch(root, record)
+        base = record['branch_base']
+        metadata = journal.contract_metadata(root, task, base, committed_only=True)
+        journal._acceptance_plan(root, task, metadata, base)
+        snapshot = _git_bytes(root, 'cat-file', 'blob', base + ':' + task['contract'])
+        _require(_digest(snapshot) == record['contract_sha256'],
+                 'TASK_APPROVAL', 'original contract differs from the approved bytes')
+    # Persist the intent only after admission, but before Git can publish the start.
+    _save(path, record)
+    try:
+        commit = journal._publish(root, head, changes, publication)
     except (TaskError, OSError, ValueError, subprocess.SubprocessError):
         started = _published_start(root, record)
         if started:
-            _remember_start(path, record, started)
+            _acknowledge_start(path, record, started)
         raise
-    _remember_start(path, record, result['commit'])
+    _acknowledge_start(path, record, commit)
 
 
 def _start_assignment(root, path, record):
     _agent_command()
     _scratch_parent(root)
     if record['started_main'] is None:
-        _record_start(root, path, record)
+        try:
+            receipt = _start_receipt(path, record).read_bytes()
+        except FileNotFoundError:
+            _record_start(root, path, record)
+        else:
+            # Task fields alone cannot distinguish a manual or replaced start.
+            started = _published_start(root, record)
+            _require(started and receipt == started.encode('ascii'),
+                     'TASK_RACE', 'published start no longer matches its receipt')
+            record['started_main'] = started
     journal._clean_main(root, record['started_main'])
-    _require(journal.commit_sha(root, record['branch']) == record['branch_base'],
-             'TASK_RACE', 'task branch advanced before agent dispatch')
+    _require_idle_branch(root, record)
     record.update(state='working', owner=_owner(os.getpid()))
     _save(path, record)
     _dispatch(root, path, record)
@@ -455,7 +538,7 @@ def _submit(root, path, task_id, approved):
         _require_assignment_ref(record, approved)
     if record is None or record['state'] == 'starting':
         with _locked(root):
-            record = _read(path) or _new_record(root, path, task_id, approved)
+            record = _read(path) or _new_record(root, task_id, approved)
             _require_assignment_ref(record, approved)
             if record['state'] == 'starting':
                 _start_assignment(root, path, record)
@@ -475,7 +558,7 @@ def _merge(root, path, record, head):
     task = _task(root, record['task_id'], head)
     _require(task['status'] == 'in_progress' and task['approved_ref'] == record['approved_ref']
              and task['branch_base'] == record['branch_base']
-             and journal.commit_sha(root, _branch(task)) == proposal,
+             and journal._direct_branch(root, _branch(task))[0] == proposal,
              'TASK_RACE', 'task or proposal advanced before confirmation')
     journal._clean_main(root, head)
     journal.task_perimeter(root, task, proposal, proposal)

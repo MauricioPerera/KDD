@@ -139,17 +139,11 @@ def validate_file(file_rel, text, is_closed):
         findings.append(_finding(
             file_rel, 'SEC_CRITERIOS',
             "seccion obligatoria ausente: ## {}".format(CRITERIOS_SECTION)))
-    else:
-        has_cmd = False
-        for line in crit.splitlines():
-            if _CHECKBOX_CMD_RE.match(line):
-                has_cmd = True
-                break
-        if not has_cmd:
-            findings.append(_finding(
-                file_rel, 'SEC_CRITERIOS',
-                "## {} requiere >=1 checkbox con un comando entre backticks"
-                .format(CRITERIOS_SECTION)))
+    elif not any(_CHECKBOX_CMD_RE.match(line) for line in crit.splitlines()):
+        findings.append(_finding(
+            file_rel, 'SEC_CRITERIOS',
+            "## {} requiere >=1 checkbox con un comando entre backticks"
+            .format(CRITERIOS_SECTION)))
 
     # Regla comun: Restricciones presente.
     restr = sections.get(RESTRICCIONES_SECTION)
@@ -157,31 +151,22 @@ def validate_file(file_rel, text, is_closed):
         findings.append(_finding(
             file_rel, 'SEC_RESTRICCIONES',
             "seccion obligatoria ausente: ## {}".format(RESTRICCIONES_SECTION)))
-
-    # Reglas solo para abiertos.
-    if not is_closed:
-        if restr is not None:
-            if 'Tocar SOLO' not in restr:
-                findings.append(_finding(
-                    file_rel, 'TOCAR_SOLO',
-                    "contrato abierto sin 'Tocar SOLO' en Restricciones"))
-            restr_lines = restr.splitlines()
-            abortar_idx = None
-            for i, ln in enumerate(restr_lines):
-                if _ABORTAR_RE.match(ln):
-                    abortar_idx = i
-                    break
-            if abortar_idx is None:
-                findings.append(_finding(
-                    file_rel, 'ABORTAR',
-                    "contrato abierto sin bullet 'ABORTAR SI' en Restricciones"))
-            else:
-                abortar_text = _abortar_text(restr_lines, abortar_idx)
-                if re.search(r'<[^<>\n]+>', abortar_text):
-                    findings.append(_finding(
-                        file_rel, 'ABORTAR',
-                        "el bullet 'ABORTAR SI' contiene un placeholder de angulo "
-                        "(patron <...>)"))
+    elif not is_closed:
+        if 'Tocar SOLO' not in restr:
+            findings.append(_finding(
+                file_rel, 'TOCAR_SOLO',
+                "contrato abierto sin 'Tocar SOLO' en Restricciones"))
+        lines = restr.splitlines()
+        abortar = next((i for i, line in enumerate(lines) if _ABORTAR_RE.match(line)), None)
+        if abortar is None:
+            findings.append(_finding(
+                file_rel, 'ABORTAR',
+                "contrato abierto sin bullet 'ABORTAR SI' en Restricciones"))
+        elif re.search(r'<[^<>\n]+>', _abortar_text(lines, abortar)):
+            findings.append(_finding(
+                file_rel, 'ABORTAR',
+                "el bullet 'ABORTAR SI' contiene un placeholder de angulo "
+                "(patron <...>)"))
 
     return findings
 

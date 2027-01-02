@@ -311,8 +311,11 @@ def _complete_scan(layer, data):
 
 def _example_scan_status(data, required, status):
     identifier = data.get('scanId', '')
-    if isinstance(identifier, str) and identifier.startswith('example_') and status[0] != 'FAIL':
-        return ('FAIL' if required else 'SKIP'), 'example scan is not project evidence'
+    if isinstance(identifier, str) and identifier.startswith('example_'):
+        if not required and status[1] == 'validator outcome: skipped':
+            return 'SKIP', 'example scan is not project evidence'
+        if status[0] != 'FAIL':
+            return ('FAIL' if required else 'SKIP'), 'example scan is not project evidence'
     return status
 
 

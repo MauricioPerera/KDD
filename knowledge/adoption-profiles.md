@@ -47,7 +47,9 @@ Para incorporar mutación a una revisión concreta:
 python scripts/run_profile.py --profile strict --approved-ref <SHA_APROBADO> --mutation-contract knowledge/contracts/<task>.md
 ```
 
-Para hacer cumplir el budget de una tarea sin bloquearse por la deuda histórica:
+Para hacer cumplir el presupuesto de una tarea sin bloquearse por la deuda histórica,
+usá el nombre, el archivo o la ruta del contrato. El [selector](contracts/budget-selector.md)
+exige medir al menos una función Python. Una ruta ajena, inexistente o sin cobertura falla:
 
 ```text
 python scripts/run_profile.py --profile strict --approved-ref <SHA_APROBADO> --budget-contract knowledge/contracts/<task>.md

@@ -7,7 +7,7 @@ task: task-perimeter-stage-batch
 intent: 'Reducir el coste del perimetro y actualizar sus prioridades medidas sin omitir validaciones.'
 target: scripts/task_git.py
 signature: 'def _perimeter_paths(root, context):'
-test_command: 'python -m unittest tests.test_task_perimeter_stage_batch tests.test_task_proof_batches.ClosedTaskProofBudget'
+test_command: 'python -m unittest tests.test_task_perimeter_stage_batch tests.test_task_proof_batches'
 test_runner: python-unittest
 budget:
   cyclomatic_max: 12
@@ -16,7 +16,7 @@ budget:
   params_max: 4
 tests: tests/test_task_perimeter_stage_batch.py
 tests_sha256: '9f0d091c942c78f5f554a065888814e3330a05cf9d6a943bad1e0924ef03679d'
-oracle_files: ['tests/test_task_perimeter_stage_batch.py', 'tests/test_task_proof_batches.py', 'tests/test_task_history_read_cost.py', 'tests/test_traceability_model.py', 'tests/test_fixture_preparation.py', 'tests/__init__.py']
+oracle_files: ['tests/test_task_perimeter_stage_batch.py', 'tests/test_task_proof_batches.py', 'tests/test_task_history_read_cost.py', 'tests/test_traceability_model.py', 'tests/test_fixture_preparation.py', 'tests/test_task_git.py', 'scripts/trusted_ci.py', 'tests/__init__.py']
 touch_only: ['scripts/task_git.py', 'tools/ci/postinit-module-order.json']
 deps_allowed: ['stdlib', 'task_model', 'task_evidence', 'validate_contracts']
 forbids: ['network', 'llm']

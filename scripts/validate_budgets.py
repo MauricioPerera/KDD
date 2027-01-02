@@ -84,22 +84,46 @@ def _budget_findings(contract_name, target, budget):
     return findings
 
 
+def _contract_paths(contracts_dir, repo_root, selector):
+    """Match an exact file inside the supplied directory; never strip a foreign prefix."""
+    directory = Path(contracts_dir).resolve()
+    filename = None
+    if selector is not None:
+        value = str(selector).replace('\\', '/')
+        if not value or value.endswith('/'):
+            return []
+        selected = Path(value if value.endswith('.md') else value + '.md')
+        # Path normalizes away './'; only a bare name implies contracts_dir.
+        explicit = '/' in value or selected.parent != Path('.')
+        if explicit:
+            if '..' in value.split('/'):
+                return []
+            try:
+                resolved = (Path(repo_root).resolve() / selected).resolve()
+            except (OSError, RuntimeError, ValueError):
+                return []
+            if resolved.parent != directory:
+                return []
+        filename = selected.name
+    return [path for path in sorted(directory.iterdir(), key=lambda item: item.name)
+            if path.name.endswith('.md') and not path.name.startswith('TEMPLATE-')
+            and (filename is None or path.name == filename)]
+
+
 def validate_directory(contracts_dir, repo_root, contract_name=None):
     findings = []
-    for filename in sorted(os.listdir(contracts_dir)):
-        if not filename.endswith(".md") or filename.startswith("TEMPLATE-"):
-            continue
-        if contract_name and filename != "{}.md".format(contract_name):
-            continue
-        contract_path = os.path.join(contracts_dir, filename)
-        with open(contract_path, "r", encoding="utf-8") as fh:
+    paths = _contract_paths(contracts_dir, repo_root, contract_name)
+    if contract_name is not None and not paths:
+        return [Finding(str(contract_name), 'BUDGET_COVERAGE', 'selector has no contracts')]
+    for contract_path in paths:
+        with contract_path.open('r', encoding='utf-8') as fh:
             data, _body = parse_frontmatter(fh.read())
         if not isinstance(data, dict) or not isinstance(data.get("budget"), dict):
             continue
         target = os.path.join(repo_root, data.get("target", ""))
         if not target.lower().endswith(".py") or not os.path.isfile(target):
             continue
-        findings.extend(_budget_findings(filename, target, data["budget"]))
+        findings.extend(_budget_findings(contract_path.name, target, data["budget"]))
     return findings
 
 
@@ -132,6 +156,8 @@ def _required_metadata(path, root):
     if not isinstance(metadata, dict) or not isinstance(metadata.get('budget'), dict):
         raise ValueError('BUDGET_CONTRACT: declared budget metadata is required')
     budget = metadata['budget']
+    if not budget:
+        raise ValueError('BUDGET_CONTRACT: at least one budget limit is required')
     if set(budget) - set(_RULES):
         raise ValueError('BUDGET_UNSUPPORTED: unsupported required metric')
     target = _required_path(root, metadata.get('target'), 'BUDGET_TARGET')
@@ -178,10 +204,7 @@ def _required_overruns(measurement):
 def measure_required(contracts_dir, repo_root, contract_name=None):
     root, measurements, findings, checked = Path(repo_root).resolve(), [], [], 0
     try:
-        directory = Path(contracts_dir).resolve()
-        paths = [path for path in sorted(directory.iterdir()) if path.name.endswith('.md')
-                 and not path.name.startswith('TEMPLATE-')
-                 and (not contract_name or path.name == str(contract_name) + '.md')]
+        paths = _contract_paths(contracts_dir, root, contract_name)
         if not paths:
             raise ValueError('BUDGET_COVERAGE: required selector has no contracts')
         for path in paths:
@@ -206,17 +229,20 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("contracts_dir", nargs="?", default="knowledge/contracts")
     parser.add_argument("--repo-root", default=".")
-    parser.add_argument("--contract", help="validate only one task contract")
+    parser.add_argument("--contract", help="require one contract by name, filename or path")
     parser.add_argument('--required', action='store_true', help='require supported, positive measured coverage')
     parser.add_argument('--json', action='store_true', help='emit the required measurement receipt as JSON')
     args = parser.parse_args(argv)
-    if args.required:
-        report = measure_required(args.contracts_dir, args.repo_root, args.contract)
-        print(json.dumps(report, ensure_ascii=True, sort_keys=True))
-        return 0 if report['status'] == 'PASS' else 1
-    if args.json:
+    if args.json and not args.required:
         parser.error('--json requires --required')
-    findings = validate_directory(args.contracts_dir, args.repo_root, args.contract)
+    if args.required or args.contract is not None:
+        report = measure_required(args.contracts_dir, args.repo_root, args.contract)
+        if args.required:
+            print(json.dumps(report, ensure_ascii=True, sort_keys=True))
+            return 0 if report['status'] == 'PASS' else 1
+        findings = [Finding(row['file'], row['rule'], row['message']) for row in report['findings']]
+    else:
+        findings = validate_directory(args.contracts_dir, args.repo_root)
     for finding in findings:
         print(finding)
     print("OK: budgets dentro de limites" if not findings else

@@ -56,18 +56,41 @@ def _python_names(tokens):
     return names, files
 
 
+def _windows_selection(metadata, root, inventory, names, files):
+    if __package__:
+        from .unittest_oracle_runner import windows_variant
+    else:
+        from unittest_oracle_runner import windows_variant
+    primary = metadata['tests']
+    variant = windows_variant(root, primary)
+    if metadata['test_runner'] != 'python-unittest' or metadata.get('tests_sha256') != variant.seal:
+        raise ValueError('Windows variant does not match the sealed primary')
+    native = variant.native
+    if metadata['windows_oracle'] != native or native not in inventory or native in files:
+        raise ValueError('Expected the inventoried Windows variant exactly once')
+    if not local_file(root, native).is_file():
+        raise ValueError('Missing Windows oracle: ' + native)
+    if sys.platform != 'win32':
+        return names, files
+    # Keep every declared module. The companion must supply its own file receipt.
+    return ['--windows-variant', primary, *names], [*files, native]
+
+
+def _selections(runner, tokens):
+    if runner == 'python-unittest':
+        return _python_names(tokens)
+    if runner == 'node-test':
+        if len(tokens) < 3 or tokens[0] not in ('node', 'node.exe') or tokens[1] != '--test':
+            raise ValueError('Expected node --test with explicit files')
+        return tokens[2:], tokens[2:]
+    raise ValueError('Unsupported or missing test_runner')
+
+
 def _invocation(metadata, root):
     inventory = inventory_paths(metadata, required=True)
     tokens = _tokens(metadata.get('test_command'))
     runner = metadata.get('test_runner')
-    if runner == 'python-unittest':
-        names, files = _python_names(tokens)
-    elif runner == 'node-test':
-        if len(tokens) < 3 or tokens[0] not in ('node', 'node.exe') or tokens[1] != '--test':
-            raise ValueError('Expected node --test with explicit files')
-        names, files = tokens[2:], tokens[2:]
-    else:
-        raise ValueError('Unsupported or missing test_runner')
+    names, files = _selections(runner, tokens)
     if metadata['tests'] not in files or len(set(files)) != len(files):
         raise ValueError('Command must include the declared oracle exactly once')
     for name in files:
@@ -75,6 +98,8 @@ def _invocation(metadata, root):
             raise ValueError('Runner options are not test file selections')
         if name not in inventory or not local_file(root, name).is_file():
             raise ValueError('Selected test is not an inventoried regular file: ' + name)
+    if 'windows_oracle' in metadata:
+        names, files = _windows_selection(metadata, root, inventory, names, files)
     return runner, names, files
 
 

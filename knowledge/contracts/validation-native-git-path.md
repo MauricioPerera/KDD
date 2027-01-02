@@ -14,6 +14,7 @@ budget:
   nesting_max: 5
 tests: tests/test_validation_native_git_path.py
 tests_sha256: 'd8b58f76c619cfcdc3c72f3d608223706948f0a560007d964185b793ebcf4723'
+oracle_files: ['tests/test_validation_native_git_path.py', 'tests/__init__.py']
 touch_only: ['scripts/validation_runtime.py']
 deps_allowed: ['stdlib']
 forbids: ['network', 'llm']

@@ -16,6 +16,7 @@ budget:
   params_max: 5
 tests: tests/test_task_root_identity.py
 tests_sha256: '45701e3d42ab61decf99878cda3996024354833c9f054c3542b8077fc5f505ce'
+oracle_files: ['tests/test_task_root_identity.py', 'tests/test_fixture_preparation.py', 'tests/__init__.py']
 touch_only: ['scripts/task_git.py']
 deps_allowed: ['stdlib', 'task_evidence', 'task_model', 'validate_contracts']
 forbids: ['network', 'llm']

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
 import importlib.util
 import json
 import http.server
@@ -39,6 +40,13 @@ def tracked_public_files(repo: Path) -> list[Path]:
             (name in PUBLIC_FILES or name.startswith(PUBLIC_PREFIXES))]
 
 
+def validate_public_sources(repo: Path, source_files: list[Path]) -> None:
+    for rel in source_files:
+        source = repo / rel
+        if source.is_symlink() or not source.is_file() or repo not in source.resolve().parents:
+            raise ValueError(f"Unsafe public source: {rel}")
+
+
 def prefix_manifest(manifest: dict) -> dict:
     for item in manifest["published"]:
         for key in ("url", "tool_url"):
@@ -69,6 +77,61 @@ def run_publisher(repo: Path, output: Path, *args: str) -> None:
     if not cli.is_file():
         raise FileNotFoundError("Run npm ci in site/ before building Pages")
     subprocess.run(["node", str(cli), *args], cwd=output, check=True)
+
+
+TEST_SECTION_PREVIEW_CHARS = 300
+
+
+def compact_contract_test_section(text: str) -> str:
+    """Keep the Pages search index concise while leaving the public concept intact."""
+    frontmatter = re.match(r"\A---\r?\n(.*?)\r?\n---\r?\n", text, re.DOTALL)
+    if frontmatter is None or re.search(
+        r"""(?m)^type:\s*['"]?Task Contract['"]?\s*$""", frontmatter.group(1)
+    ) is None:
+        return text
+    body = text[frontmatter.end():]
+    heading = re.search(r"(?im)^##[ \t]+Tests[ \t]*\r?$", body)
+    if heading is None:
+        return text
+    section_start = heading.end()
+    following = re.search(r"(?m)^##[ \t]+", body[section_start:])
+    section_end = section_start + following.start() if following else len(body)
+    section = body[section_start:section_end]
+    if len(section) <= TEST_SECTION_PREVIEW_CHARS:
+        return text
+    preview = section[:TEST_SECTION_PREVIEW_CHARS]
+    boundary = max(preview.rfind("\n"), preview.rfind(" "))
+    if boundary > TEST_SECTION_PREVIEW_CHARS // 2:
+        preview = preview[:boundary]
+    newline = "\r\n" if "\r\n" in text else "\n"
+    shortened = (preview.rstrip() + newline * 2 +
+                 "[Full test details are available in the published concept.]" + newline * 2)
+    return text[:frontmatter.end()] + body[:section_start] + shortened + body[section_end:]
+
+
+@contextmanager
+def compact_memory_test_sections(knowledge: Path):
+    """Temporarily compact long contract test prose for the 4 MiB search index."""
+    originals = {}
+    try:
+        for path in sorted(knowledge.rglob("*.md")):
+            if path.is_symlink():
+                raise ValueError(f"Unsafe knowledge source: {path}")
+            original = path.read_bytes()
+            source = original.decode("utf-8")
+            compacted = compact_contract_test_section(source)
+            if compacted != source:
+                originals[path] = original
+                path.write_text(compacted, encoding="utf-8", newline="")
+        yield len(originals)
+    finally:
+        for path, original in originals.items():
+            path.write_bytes(original)
+
+
+def build_memory_index(repo: Path, output: Path) -> None:
+    with compact_memory_test_sections(output / "knowledge"):
+        run_publisher(repo, output, "memory", "knowledge")
 
 
 def validate_under_prefix(repo: Path, output: Path) -> None:
@@ -111,10 +174,7 @@ def build_pages(repo_root: str, output_dir: str, ci_run_url: str, *, ci_inventor
     spec.loader.exec_module(inventory)
     discovered = inventory.inspect_inventory(str(repo), ci_run_url, ci_inventory)
     source_files = tracked_public_files(repo)
-    for rel in source_files:
-        source = repo / rel
-        if source.is_symlink() or not source.is_file() or repo not in source.resolve().parents:
-            raise ValueError(f"Unsafe public source: {rel}")
+    validate_public_sources(repo, source_files)
     output.mkdir(parents=True)
     for rel in source_files:
         destination = output / rel
@@ -140,7 +200,8 @@ def build_pages(repo_root: str, output_dir: str, ci_run_url: str, *, ci_inventor
     landing = output / "index.html"
     landing.write_text(update_landing(landing.read_text(encoding="utf-8"), reports, gates, tests, ci_run_url), encoding="utf-8")
 
-    run_publisher(repo, output, "memory", "knowledge")
+    build_memory_index(repo, output)
+
     manifest = output / "llms-skills.json"
     manifest.write_text(json.dumps(prefix_manifest(json.loads(manifest.read_text(encoding="utf-8"))), indent=2) + "\n", encoding="utf-8")
     run_publisher(repo, output, "publish")

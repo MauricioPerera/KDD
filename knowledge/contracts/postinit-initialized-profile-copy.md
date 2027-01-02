@@ -16,6 +16,7 @@ budget:
   params_max: 1
 tests: tests/test_postinit_initialized_profile_copy.py
 tests_sha256: '762f4917e9af5e25b20f8d469c279feb75627e583b728ac6adf411dda3720f90'
+oracle_files: ['tests/test_postinit_initialized_profile_copy.py', 'tests/test_fixture_preparation.py', 'scripts/init_project.py', 'scripts/bootstrap_transaction.py', 'tests/__init__.py']
 touch_only: ['tests/test_ci_windows_suite_profile.py']
 deps_allowed: ['stdlib', 'scripts']
 forbids: ['network', 'llm']

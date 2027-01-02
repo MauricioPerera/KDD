@@ -399,7 +399,9 @@ print(json.dumps({'artifacts': artifacts, 'nodes': nodes, 'binary': sorted(binar
 """
 
 
-def _task_manifest(root, commit, policy, approved, cache):
+def _task_manifest(context):
+    root, commit = context['root'], context['commit']
+    policy, approved, cache = context['policy'], context['approved'], context['cache']
     head = git(root, 'rev-parse', '--verify', 'HEAD^{commit}').decode('ascii').strip()
     if head in cache:
         return cache[head]
@@ -434,10 +436,12 @@ def _task_manifest(root, commit, policy, approved, cache):
     return cache[head]
 
 
-def _generated_integrity(root, commit, policy, approved, cache):
+def _generated_integrity(context):
+    root, commit = context['root'], context['commit']
+    policy, approved = context['policy'], context['approved']
     if 'generated_task_evidence' not in policy:
         return set(), set()
-    artifacts, manifest, binary = _task_manifest(root, commit, policy, approved, cache)
+    artifacts, manifest, binary = _task_manifest(context)
     indices = _objects(root, [':' + name for name in manifest], allow_missing=True)
     for name, expected in manifest.items():
         path = safe_path(root, name)
@@ -484,12 +488,13 @@ def _protected_integrity(root, approved, exact_paths=()):
             raise Rejected('Protected index changed: ' + name)
 
 
-def integrity(root, commit, policy, approved, cache=None):
+def _integrity_context(context):
+    root, commit = context['root'], context['commit']
+    policy, approved, cache = context['policy'], context['approved'], context['cache']
     for field in ('protected', 'implementation', 'pm'):
         for name in policy[field]:
             safe_path(root, name)
-    cache = {} if cache is None else cache
-    generated, binary = _generated_integrity(root, commit, policy, approved, cache)
+    generated, binary = _generated_integrity(context)
     exact_paths = binary.union(cache.get('oracle_exact_paths', ()))
     _protected_integrity(root, approved, exact_paths)
     committed = _committed_changes(root, commit)
@@ -501,6 +506,22 @@ def integrity(root, commit, policy, approved, cache=None):
             raise Rejected('Outside approved perimeter: ' + name)
 
 
+class _Integrity:
+    def __call__(self, root, *args, **options):
+        if len(args) not in (3, 4):
+            raise TypeError('integrity expects root, commit, policy and approved objects')
+        commit, policy, approved = args[:3]
+        if len(args) == 4 and 'cache' in options:
+            raise TypeError('integrity cache was supplied twice')
+        cache = args[3] if len(args) == 4 else options.pop('cache', None)
+        if options:
+            raise TypeError('Unexpected integrity options: ' + ', '.join(sorted(options)))
+        context = {'root': root, 'commit': commit, 'policy': policy, 'approved': approved,
+                   'cache': {} if cache is None else cache}
+        return _integrity_context(context)
+
+integrity = _Integrity()
+
 def _approved_regular(root, commit, name, label='process helper'):
     entry = git(root, 'ls-tree', commit, '--', name)
     header, separator, path = entry.rstrip(b'\n').partition(b'\t')
@@ -511,29 +532,100 @@ def _approved_regular(root, commit, name, label='process helper'):
 
 
 @contextmanager
-def _approved_process_runner(root, commit, content):
-    _approved_regular(root, commit, 'scripts/process_tree.py')
-    with tempfile.TemporaryDirectory(prefix='kdd-approved-quality-process-') as directory:
-        helper = Path(directory) / 'process_tree.py'
+def _approved_module(root, commit, artifact, content):
+    path, label = artifact
+    _approved_regular(root, commit, path, label)
+    with tempfile.TemporaryDirectory(prefix='kdd-approved-quality-') as directory:
+        helper = Path(directory) / Path(path).name
         if helper.resolve().is_relative_to(root):
-            raise Rejected('Approved process helper must be outside the checkout')
+            raise Rejected('Approved ' + label + ' must be outside the checkout')
         helper.write_bytes(content)
-        spec = importlib.util.spec_from_file_location('_kdd_approved_quality_process', helper)
+        spec = importlib.util.spec_from_file_location('_kdd_approved_' + helper.stem, helper)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        yield module.run
+        yield module
 
 
-_ORACLE_AUDIT = """import json,sys
+def _profile_inventory_policy(root, commit, policy, approved):
+    # A shared contract belongs to the control pass first, then to the review.
+    profiles = (('oracle_reviews', 'ORACLE_POLICY'), ('required_controls', 'CONTROL_POLICY'))
+    contracts = {entry['contract']: code for profile, code in profiles
+                 for entry in policy.get(profile, ())}
+    if not contracts:
+        return None
+    path = 'scripts/validate_contracts.py'
+    inventoried = []
+    with _approved_module(root, commit, (path, 'contract parser'), approved[path]) as parser:
+        for name in sorted(contracts):
+            metadata, _ = parser.parse_frontmatter(approved[name].decode('utf-8'))
+            if not isinstance(metadata, dict):
+                raise Rejected('Invalid approved profile contract: ' + name)
+            if 'oracle_files' in metadata:
+                inventoried.append((name, contracts[name], metadata))
+    if not inventoried:
+        return None
+    helper = TASK_INVENTORY_MODULE
+    if helper not in policy['protected']:
+        raise Rejected(inventoried[0][1] + ': inventory requires protected ' + helper)
+    with _approved_module(root, commit, (helper, 'inventory helper'), approved[helper]) as inventory:
+        if not hasattr(inventory, 'inventory_paths'):
+            raise Rejected('Approved inventory helper cannot list oracle files')
+        for name, code, metadata in inventoried:
+            if not set(inventory.inventory_paths(metadata)).issubset(policy['protected']):
+                raise Rejected(code + ': every inventoried oracle file must be protected')
+    return inventoried[0][1]
+
+
+def _profile_exact_paths(root, commit, policy, approved):
+    # Check all selected contracts before even a legacy control can emit PASS.
+    required_by = _profile_inventory_policy(root, commit, policy, approved)
+    if required_by is None:
+        return set()
+    if TASK_INVENTORY_MODULE not in policy['protected']:
+        raise Rejected(required_by + ': inventory requires protected ' + TASK_INVENTORY_MODULE)
+    with _approved_module(root, commit, (TASK_INVENTORY_MODULE, 'inventory helper'),
+                          approved[TASK_INVENTORY_MODULE]) as inventory:
+        if not hasattr(inventory, 'approved_binary_paths'):
+            raise Rejected('Approved inventory helper cannot determine binary attributes')
+        return inventory.approved_binary_paths(lambda *args: git(root, *args), commit, policy['protected'])
+
+
+def _profile_input(context, entries, request):
+    # Read the inventory from approved bytes, never the working copy. The
+    # parser and inventory helper belong to the same isolated frozen bundle.
+    contracts = {entry['contract']: context['approved'][entry['contract']].decode('utf-8')
+                 for entry in entries}
+    return json.dumps([request, context['policy']['protected'], contracts])
+
+
+_PROFILE_INPUT = """import json,sys
 from pathlib import Path
 sys.path.insert(0,sys.argv[1])
-import mutation_audit as audit
+from validate_contracts import parse_frontmatter
+request,protected,contracts=json.loads(Path(sys.argv[3]).read_text(encoding='utf-8'))
+for contract in contracts.values():
+    metadata,_=parse_frontmatter(contract)
+    if isinstance(metadata,dict) and 'oracle_files' in metadata:
+        from oracle_inventory import inventory_paths
+        if not set(inventory_paths(metadata)).issubset(protected):
+            raise SystemExit('INVENTORY_POLICY: every inventoried oracle file must be protected')
+"""
+
+
+_ORACLE_AUDIT = _PROFILE_INPUT + """import mutation_audit as audit
 if not hasattr(audit,'_review_policy'):
     raise SystemExit('ORACLE_UNSUPPORTED: frozen runner predates required oracle reviews')
-result=audit._review_policy(sys.argv[2],json.loads(Path(sys.argv[3]).read_text(encoding='utf-8')))
+result=audit._review_policy(sys.argv[2],request)
 print(json.dumps(result,ensure_ascii=True,sort_keys=True))
 raise SystemExit(0 if result['ok'] else 1)
 """
+
+
+def _quality_modules(context, modules):
+    """Legacy policies need no inventory; never source one from the checkout."""
+    if TASK_INVENTORY_MODULE in context['approved']:
+        return modules + (Path(TASK_INVENTORY_MODULE).name,)
+    return modules
 
 
 @contextmanager
@@ -542,7 +634,7 @@ def _oracle_bundle(root, context):
         bundle = Path(directory)
         if bundle.resolve().is_relative_to(root):
             raise Rejected('ORACLE_POLICY: frozen runner must be outside the checkout')
-        for name in ORACLE_MODULES:
+        for name in _quality_modules(context, ORACLE_MODULES):
             path = 'scripts/' + name
             key = ('oracle-mode', context['commit'], path)
             if key not in context['cache']:
@@ -574,6 +666,8 @@ def _stable_review_targets(root, targets):
 
 
 def _oracle_receipt(result):
+    if result.returncode and (result.stderr or '').startswith('INVENTORY_POLICY:'):
+        raise Rejected('ORACLE_POLICY: every inventoried oracle file must be protected')
     try:
         data = json.loads(result.stdout)
     except (ValueError, TypeError) as error:
@@ -625,27 +719,26 @@ def _oracle_pass(root, context, iteration):
     try:
         with _oracle_bundle(root, context) as bundle:
             payload = bundle / 'policy.json'
-            payload.write_text(json.dumps(context['policy']), encoding='utf-8')
+            payload.write_text(_profile_input(context, entries, context['policy']), encoding='utf-8')
             try:
-                result = context['run']([sys.executable, '-I', '-c', _ORACLE_AUDIT,
+                result = context['run']([sys.executable, '-I', '-S', '-c', _ORACLE_AUDIT,
                                         str(bundle), str(root), str(payload)], cwd=root, capture_output=True,
                                         text=True, encoding='utf-8', errors='replace', timeout=timeout)
                 return _oracle_reports(result, context, iteration)
             finally:
-                integrity(root, context['commit'], context['policy'], context['approved'], context['cache'])
+                integrity(root, context['commit'], context['policy'], context['approved'],
+                          cache=context['cache'])
     except (OSError, subprocess.SubprocessError) as error:
         raise Rejected('ORACLE_INCONCLUSIVE: required review runner could not complete') from error
 
 
-_CONTROL_AUDIT = """import json,sys
-from pathlib import Path
-sys.path.insert(0,sys.argv[1])
-import validate_budgets as measure
+_CONTROL_AUDIT = _PROFILE_INPUT + """import validate_budgets as measure
 if not hasattr(measure,'measure_required'):
     raise SystemExit('CONTROL_UNSUPPORTED: frozen runner predates required measurement')
-entry=json.loads(Path(sys.argv[3]).read_text(encoding='utf-8'))
-path=Path(sys.argv[2])/entry['contract']
-report=measure.measure_required(str(path.parent),sys.argv[2],path.stem)
+path=Path(sys.argv[2])/request['contract']
+# Earlier frozen runners appended .md unconditionally. Never retry a failed measurement.
+selector=request['contract'] if hasattr(measure,'_contract_paths') else path.stem
+report=measure.measure_required(str(path.parent),sys.argv[2],selector)
 print(json.dumps(report,ensure_ascii=True,sort_keys=True))
 raise SystemExit(0 if report['status']=='PASS' else 1)
 """
@@ -657,7 +750,7 @@ def _control_bundle(root, context):
         bundle = Path(directory)
         if bundle.resolve().is_relative_to(root):
             raise Rejected('CONTROL_POLICY: frozen measurement runner must be outside the checkout')
-        for name in CONTROL_MODULES:
+        for name in _quality_modules(context, CONTROL_MODULES):
             path = 'scripts/' + name
             key = ('control-mode', context['commit'], path)
             if key not in context['cache']:
@@ -674,6 +767,8 @@ def _control_failure(code, message):
 
 
 def _control_result(completed):
+    if completed.returncode and (completed.stderr or '').startswith('INVENTORY_POLICY:'):
+        return _control_failure('CONTROL_POLICY', 'every inventoried oracle file must be protected')
     try:
         report = json.loads(completed.stdout)
     except (ValueError, TypeError):
@@ -693,8 +788,8 @@ def _control_run(root, context, entry):
     try:
         with _control_bundle(root, context) as bundle:
             payload = bundle / 'entry.json'
-            payload.write_text(json.dumps(entry), encoding='utf-8')
-            completed = context['run']([sys.executable, '-I', '-c', _CONTROL_AUDIT,
+            payload.write_text(_profile_input(context, [entry], entry), encoding='utf-8')
+            completed = context['run']([sys.executable, '-I', '-S', '-c', _CONTROL_AUDIT,
                 str(bundle), str(root), str(payload)], cwd=root, capture_output=True,
                 text=True, encoding='utf-8', errors='replace', timeout=120)
             return _control_result(completed)
@@ -710,7 +805,7 @@ def _control_row(context, entry, iteration, report):
         scope='module-functions' if report.get('measurements') else 'not-measured',
         contract_sha256=hashlib.sha256(normalized(context['approved'][entry['contract']])).hexdigest(),
         runner_sha256={name: hashlib.sha256(context['approved']['scripts/' + name]).hexdigest()
-                       for name in CONTROL_MODULES})
+                       for name in _quality_modules(context, CONTROL_MODULES)})
     for finding in row.get('findings', []):
         if finding.get('rule') == 'BUDGET_CONTRACT':
             finding['rule'] = 'CONTROL_CONTRACT'
@@ -766,7 +861,8 @@ def _required_pass(root, context, iteration):
             targets.update(measured)
             _stable_control_targets(root, targets)
         finally:
-            integrity(root, context['commit'], context['policy'], context['approved'], context['cache'])
+            integrity(root, context['commit'], context['policy'], context['approved'],
+                          cache=context['cache'])
     return targets
 
 
@@ -790,18 +886,20 @@ def _run_check(root, context, check, iteration):
     try:
         result = context['run'](check['argv'], cwd=root, timeout=check['timeout'], shell=False)
     finally:
-        integrity(root, context['commit'], context['policy'], context['approved'], context['cache'])
+        integrity(root, context['commit'], context['policy'], context['approved'],
+                          cache=context['cache'])
         _stable_review_targets(root, context['oracle_targets'])
         _stable_control_targets(root, context['control_targets'])
     if result.returncode:
         raise Rejected('Check failed: %s (exit %s)' % (check['name'], result.returncode))
 
 
-def _checks(root, commit, policy, approved, run):
-    cache = {}
-    integrity(root, commit, policy, approved, cache)
-    context = {'commit': commit, 'policy': policy, 'approved': approved, 'run': run, 'cache': cache,
-               'oracle_targets': {}, 'control_targets': {}}
+def _checks(context):
+    root, policy = context['root'], context['policy']
+    context['cache']['oracle_exact_paths'] = _profile_exact_paths(
+        root, context['commit'], policy, context['approved'])
+    integrity(root, context['commit'], context['policy'], context['approved'],
+                          cache=context['cache'])
     if 'oracle_reviews' not in policy:
         print('LIMIT quality: oracle assurance not requested', flush=True)
     if 'required_controls' not in policy:
@@ -827,8 +925,11 @@ def approve(root, policy_path, reference, *, require_oracle_reviews=False):
     objects = _objects(root, [commit + ':' + name for name in policy['protected']] + [helper])
     approved = {name: objects[commit + ':' + name] for name in policy['protected']}
     approved[policy_path] = raw
-    with _approved_process_runner(root, commit, objects[helper]) as run:
-        _checks(root, commit, policy, approved, run)
+    with _approved_module(root, commit, ('scripts/process_tree.py', 'process helper'),
+                          objects[helper]) as runner:
+        context = {'root': root, 'commit': commit, 'policy': policy, 'approved': approved,
+                   'run': runner.run, 'cache': {}, 'oracle_targets': {}, 'control_targets': {}}
+        _checks(context)
     print('PASS quality: integrity, perimeter and all checks verified twice', flush=True)
 
 

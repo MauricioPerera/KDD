@@ -52,14 +52,14 @@ def _with_budget_contract(profile, budget_contract):
         if step == "budgets":
             profile[index] = (step, ("python", "scripts/validate_budgets.py",
                                      "knowledge/contracts", "--repo-root", ".",
-                                     "--contract", budget_contract))
+                                     "--required", "--contract", budget_contract))
             break
     return profile
 
 
 def build_profile(name, mutation_contract=None, budget_contract=None, approved_ref=None,
                   acceptance_policy=None):
-    if (mutation_contract or budget_contract) and name != "strict":
+    if (mutation_contract or budget_contract is not None) and name != "strict":
         raise ValueError("--mutation-contract y --budget-contract requieren el perfil strict")
     try:
         profile = list(_PROFILES[name])
@@ -71,7 +71,7 @@ def build_profile(name, mutation_contract=None, budget_contract=None, approved_r
     if mutation_contract:
         profile.append(("mutation", ("python", "scripts/mutation_audit.py",
                                       mutation_contract, "--repo-root", ".", "--strict")))
-    if budget_contract:
+    if budget_contract is not None:
         profile = _with_budget_contract(profile, budget_contract)
     return profile
 

@@ -695,9 +695,11 @@ jobs:
           python -I scripts/finalize_pages_concepts.py --output "$RUNNER_TEMP/kdd-pages-pr-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$RUNNER_OS"
 
       - name: Run each contract's test_command
+        id: contract-command-tests
         if: ${{ matrix.role != 'win_suite' }}
         shell: bash
         env:
+          GITHUB_OUTPUT: ''
           KDD_SKIP_INIT_POST_APPLY_SUITE: >-
             ${{ matrix.os == 'windows-latest' && github.repository == 'MauricioPerera/KDD' &&
             !inputs.reusable_execution && github.workflow_ref ==
@@ -712,9 +714,261 @@ jobs:
         # init-project also runs the post-initialization suite; allow slow Windows runners.
         run: python -I "$KDD_TRUSTED_BUNDLE/trusted_ci.py" commands --repo-root . --contracts-dir "$KDD_CONTRACTS_DIR" --timeout 600 --deduplicate --workers "$KDD_CONTRACT_WORKERS" --report-dir "$RUNNER_TEMP/kdd-command-reports" --exclusive-commands-json "$KDD_EXCLUSIVE_CONTRACT_COMMANDS"
 
+      - name: Verify approved oracle execution evidence
+        id: oracle-evidence
+        if: ${{ matrix.role != 'win_suite' }}
+        shell: python -I {0}
+        run: |
+          import hashlib
+          import io
+          import json
+          import os
+          from pathlib import Path
+          import re
+          import shlex
+          import shutil
+          import subprocess
+          import sys
+          import tempfile
+
+          root = Path.cwd().resolve()
+          bundle = Path(os.environ['KDD_TRUSTED_BUNDLE']).resolve(strict=True)
+          runtime = os.environ['KDD_TRUSTED_RUNTIME_REF'].lower()
+          baseline = os.environ['KDD_APPROVED_BASELINE_REF']
+          directory = Path(os.environ['KDD_CONTRACTS_DIR']).resolve()
+          relative = directory.relative_to(root).as_posix()
+          if bundle.is_relative_to(root) or not re.fullmatch(r'[0-9a-f]{40}', baseline):
+              raise SystemExit('ORACLE_RUNTIME: invalid trusted bundle or approved baseline')
+          sys.path.insert(0, str(bundle))
+          from trusted_ci import _runtime
+          _, manifest = _runtime(root)
+          from validate_contracts import parse_frontmatter
+
+          # Do not let Windows search the candidate directory for git.exe.
+          temporary = Path(os.environ['RUNNER_TEMP']).resolve(strict=True)
+          if temporary.is_relative_to(root):
+              raise SystemExit('ORACLE_RUNTIME: runner temp must be outside the checkout')
+          folders = [Path(item) for item in os.environ['PATH'].split(os.pathsep)]
+          folders = [folder.resolve() for folder in folders if folder.is_absolute()
+                     and not folder.resolve().is_relative_to(root)]
+          name = 'git.exe' if os.name == 'nt' else 'git'
+          executable = next((found for folder in folders if (found := shutil.which(str(folder / name)))), None)
+          if executable is None or Path(executable).resolve().is_relative_to(root):
+              raise SystemExit('ORACLE_RUNTIME: installed Git is unavailable')
+          environment = dict(os.environ, PATH=os.pathsep.join(map(str, folders)))
+
+          def git(*args, data=None):
+              return subprocess.check_output([executable, '--no-replace-objects', '-C', str(root), *args],
+                                             input=data, cwd=temporary, env=environment, timeout=30)
+
+          # Read the approved contracts, not the candidate or a legacy command inventory.
+          def approved_contracts():
+              tree = baseline if relative == '.' else baseline + ':' + relative
+              listing = git('ls-tree', '-z', tree)
+              files = []
+              for entry in listing.split(b'\0'):
+                  if not entry:
+                      continue
+                  header, name = entry.split(b'\t', 1)
+                  if name.startswith(b'TEMPLATE-') or not name.endswith(b'.md'):
+                      continue
+                  mode, kind, oid = header.split()
+                  if kind != b'blob' or mode not in (b'100644', b'100755'):
+                      raise SystemExit('ORACLE_RUNTIME: expected regular approved contract')
+                  files.append((name.decode('utf-8'), oid))
+              stream = io.BytesIO(git('cat-file', '--batch', data=b''.join(oid + b'\n' for _, oid in files)))
+              for name, oid in files:
+                  actual, kind, size = stream.readline().split()
+                  raw = stream.read(int(size))
+                  if actual != oid or kind != b'blob' or stream.read(1) != b'\n':
+                      raise SystemExit('ORACLE_RUNTIME: invalid approved blob for ' + name)
+                  metadata, _ = parse_frontmatter(raw.decode('utf-8'))
+                  yield directory / name, metadata
+
+          def command_selection(metadata):
+              # A historical selector can narrow a module to a single class
+              # without changing the command string or the reported files.
+              tokens = shlex.split(metadata['test_command'], posix=os.name != 'nt')
+              if os.name == 'nt':
+                  tokens = [token[1:-1] if len(token) > 1 and token[0] == token[-1]
+                            and token[0] in "\"'" else token for token in tokens]
+              runner = metadata['test_runner']
+              if runner == 'python-unittest' and tokens[1:3] == ['-m', 'unittest']:
+                  names = tokens[3:]
+                  files = [name if name.endswith('.py') else name.replace('.', '/') + '.py'
+                           for name in names]
+              elif runner == 'node-test' and tokens[:2] in (['node', '--test'], ['node.exe', '--test']):
+                  names = files = tokens[2:]
+              else:
+                  raise ValueError('expected an explicit managed test command')
+              if metadata['tests'] not in files or any(name.startswith('-') for name in files):
+                  raise ValueError('missing primary oracle or unsupported test options')
+              if 'windows_oracle' in metadata:
+                  if runner != 'python-unittest':
+                      raise ValueError('Windows variants require unittest')
+                  if sys.platform == 'win32':
+                      names = ['--windows-variant', metadata['tests'], *names]
+                      files.append(metadata['windows_oracle'])
+              if len(files) != len(set(files)) or not set(files).issubset(metadata['oracle_files']):
+                  raise ValueError('duplicate or unlisted command sources')
+              return runner, names, files
+
+          def verified_count(metadata, row):
+              from oracle_execution import _invocation
+              runner, names, required = command_selection(metadata)
+              if _invocation(metadata, root) != (runner, names, required):
+                  raise ValueError('runtime selection differs from the approved command')
+              # Files alone cannot distinguish a module from one class in it.
+              if runner == 'python-unittest' and row['runner_evidence'].get('suite_args') != names:
+                  raise ValueError('unittest received a different selection')
+              argv = row['instrumented_argv']
+              if not isinstance(argv, list) or not argv or not all(isinstance(arg, str) for arg in argv):
+                  raise ValueError('missing instrumented argument vector')
+              expected = {os.path.normcase(str((root / name).resolve())) for name in required}
+              sources = row['runner_evidence']['files']
+              if not isinstance(sources, dict):
+                  raise ValueError('missing, duplicate or unexpected oracle sources')
+              try:
+                  canonical_sources = []
+                  for source in sources:
+                      path = Path(source)
+                      if not path.is_absolute():
+                          raise ValueError('runner source paths must be absolute')
+                      canonical_sources.append(os.path.normcase(str(path.resolve(strict=True))))
+              except (OSError, RuntimeError, ValueError):
+                  raise ValueError('missing, duplicate or unexpected oracle sources')
+              if (len(canonical_sources) != len(sources) or set(canonical_sources) != expected
+                      or len(expected) != len(required)):
+                  raise ValueError('missing, duplicate or unexpected oracle sources')
+              total = 0
+              for source, item in sources.items():
+                  if (item.get('ok') is not True or type(item.get('skipped')) is not int or item['skipped'] != 0
+                          or type(item.get('executed')) is not int or item['executed'] < 1):
+                      raise ValueError('failed, omitted or empty oracle: ' + ascii(source))
+                  total += item['executed']
+              return total, dict(runner=runner, names=names, argv=argv)
+
+          reports = list((temporary / 'kdd-command-reports').glob('evidence-*.json'))
+          if len(reports) != 1 or reports[0].resolve().is_relative_to(root):
+              raise SystemExit('ORACLE_RUNTIME: expected exactly one command report')
+          def unique_keys(pairs):
+              obj = dict(pairs)
+              if len(obj) != len(pairs):
+                  raise ValueError('duplicate key in command report')
+              return obj
+
+          try:
+              report = json.loads(reports[0].read_text(encoding='utf-8'), object_pairs_hook=unique_keys)
+          except ValueError as exc:
+              raise SystemExit('ORACLE_RUNTIME: invalid command report: ' + str(exc))
+          if (manifest['trusted_ref'] != runtime or report.get('trusted_runtime_ref') != runtime
+                  or type(report.get('version')) is not int or report['version'] != 1
+                  or report.get('ok') is not True):
+              raise SystemExit('ORACLE_RUNTIME: invalid command report for ' + runtime)
+          rows = {Path(row['path']).resolve(): row for row in report['results']}
+          if (not rows or len(rows) != len(report['results'])
+                  or type(report.get('contracts')) is not int or len(rows) != report['contracts']):
+              raise SystemExit('ORACLE_RUNTIME: missing or duplicate results for ' + runtime)
+          launches = []
+          for path, metadata in approved_contracts():
+              row = rows.pop(path, None)
+              error = 'ORACLE_RUNTIME: ' + runtime + ' / ' + path.name + ': '
+              if (not row or row.get('test_command') != metadata['test_command']
+                      or row.get('ok') is not True or row['error'] is not None
+                      or type(row.get('exit_code')) is not int or row['exit_code'] != 0):
+                  raise SystemExit(error + 'expected one successful approved command')
+              if 'test_runner' not in metadata:
+                  continue
+              if 'oracle_execution.py' not in manifest['files'] or row.get('runner') != metadata['test_runner']:
+                  raise SystemExit(error + 'review and update KDD_TRUSTED_RUNTIME_REF for managed oracles')
+              try:
+                  count, launch = verified_count(metadata, row)
+                  if type(row.get('executed_tests')) is not int or row['executed_tests'] != count or count < 1:
+                      raise ValueError('inconsistent executed test count')
+              except (AttributeError, KeyError, TypeError, ValueError) as exc:
+                  raise SystemExit(error + 'invalid runner evidence: ' + str(exc))
+              launches.append(launch)
+          if rows:
+              raise SystemExit('ORACLE_RUNTIME: unexpected contracts outside approved baseline')
+          # Pass the approved selections and observed argv from this exact report,
+          # never a second read of the checkout or a public timing artifact.
+          payload = json.dumps(dict(runtime=runtime, managed=len(launches), launches=launches)).encode('utf-8')
+          # Publish only verified bytes. A previous success must neither supply
+          # evidence nor cause a later verification to fail with FileExistsError.
+          with tempfile.TemporaryDirectory(dir=temporary) as staging:
+              staged = Path(staging) / 'kdd-oracle-launches.json'
+              with staged.open('xb') as output:
+                  output.write(payload)
+              staged.replace(temporary / staged.name)
+          if output_path := os.environ.get('GITHUB_OUTPUT'):
+              with open(output_path, 'a', encoding='utf-8', newline='\n') as output:
+                  output.write('launch_sha256=' + hashlib.sha256(payload).hexdigest() + '\n')
+          print('Verified managed oracle reports:', len(launches), 'runtime:', runtime)
+
+      - name: Verify instrumented oracle launches
+        if: ${{ matrix.role != 'win_suite' }}
+        shell: python -I {0}
+        env:
+          KDD_ORACLE_LAUNCH_SHA256: ${{ steps.oracle-evidence.outputs.launch_sha256 }}
+        run: |
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import shutil
+          import sys
+          import tempfile
+
+          root = Path.cwd().resolve()
+          bundle = Path(os.environ['KDD_TRUSTED_BUNDLE']).resolve(strict=True)
+          temporary = Path(os.environ['RUNNER_TEMP']).resolve(strict=True)
+          runtime = os.environ['KDD_TRUSTED_RUNTIME_REF'].lower()
+
+          def expected_argv(runner, names, argv):
+              if runner == 'python-unittest':
+                  result = Path(argv[7])
+                  if (not result.is_absolute() or result.name != 'result.json'
+                          or not result.parent.name.startswith('kdd-oracle-')
+                          or result.parent.parent != Path(tempfile.gettempdir())
+                          or result.resolve().is_relative_to(root)):
+                      raise ValueError('invalid unittest recorder destination')
+                  return [sys.executable, '-I', '-B', '-X', 'pycache_prefix=' + str(result.with_name('cache')),
+                          str(bundle / 'unittest_oracle_runner.py'), str(root), str(result), *names]
+              if runner == 'node-test':
+                  node = shutil.which('node')
+                  if not node or not Path(node).is_absolute() or Path(node).resolve().is_relative_to(root):
+                      raise ValueError('installed Node is unavailable')
+                  reporter = (bundle / 'node_oracle_reporter.mjs').as_uri()
+                  return [node, '--test', '--test-reporter=' + reporter, *names]
+              raise ValueError('unknown oracle runner')
+
+          try:
+              receipt = temporary / 'kdd-oracle-launches.json'
+              if receipt.is_symlink() or temporary.is_relative_to(root) or bundle.is_relative_to(root):
+                  raise ValueError('expected private launch evidence outside checkout')
+              payload = receipt.read_bytes()
+              # Actions supplies the previous step's digest, even if its output was empty.
+              expected = os.environ.get('KDD_ORACLE_LAUNCH_SHA256')
+              if expected is not None and expected != hashlib.sha256(payload).hexdigest():
+                  raise ValueError('launch receipt changed between steps')
+              data = json.loads(payload)
+              launches = data['launches']
+              if (data['runtime'] != runtime or not isinstance(launches, list)
+                      or type(data['managed']) is not int or data['managed'] != len(launches)):
+                  raise ValueError('invalid launch receipt')
+              for item in launches:
+                  argv = item['argv']
+                  if argv != expected_argv(item['runner'], item['names'], argv):
+                      raise ValueError('instrumented arguments differ from the approved launch')
+          except OSError:
+              raise SystemExit('ORACLE_RUNTIME: missing or unreadable launch evidence')
+          except (IndexError, KeyError, TypeError, ValueError) as exc:
+              raise SystemExit('ORACLE_RUNTIME: invalid launch evidence: ' + ascii(str(exc)))
+          print('Verified instrumented oracle launches:', len(launches), 'runtime:', runtime)
+
       - name: Report init command duration
         id: init-command-timing
-        if: ${{ matrix.role != 'win_suite' && always() && !inputs.reusable_execution && github.repository == 'MauricioPerera/KDD' }}
+        if: ${{ matrix.role != 'win_suite' && always() && !inputs.reusable_execution && github.repository == 'MauricioPerera/KDD' && steps.contract-command-tests.outcome != 'skipped' }}
         shell: python
         run: |
           import json
